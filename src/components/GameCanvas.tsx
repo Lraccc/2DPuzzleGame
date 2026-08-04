@@ -1,0 +1,156 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { GameEngine, emptySnapshot, type GameSnapshot } from "@/game/engine";
+import type { Direction } from "@/game/constants";
+import Hud from "./Hud";
+import LevelSelect from "./LevelSelect";
+import QuestionModal from "./QuestionModal";
+import TouchControls from "./TouchControls";
+
+export default function GameCanvas() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const [snapshot, setSnapshot] = useState<GameSnapshot>(emptySnapshot);
+  const [dismissedSeq, setDismissedSeq] = useState(0);
+
+  // Derived, not stored: the banner is visible whenever a word has been
+  // uncovered that the timer below has not yet dismissed.
+  const toast = snapshot.revealSeq > dismissedSeq ? snapshot.lastFound : null;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    // A fresh engine per mount. React StrictMode mounts twice in development,
+    // and two live rAF loops would run the game at double speed.
+    const engine = new GameEngine(canvas, setSnapshot);
+    engineRef.current = engine;
+    void engine.start();
+
+    return () => {
+      engine.stop();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Announce each newly uncovered word, then dismiss it.
+  const revealSeq = snapshot.revealSeq;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setDismissedSeq(revealSeq), 2200);
+    return () => clearTimeout(timer);
+  }, [toast, revealSeq]);
+
+  const handleTouch = useCallback((dir: Direction, pressed: boolean) => {
+    engineRef.current?.input.setTouch(dir, pressed);
+  }, []);
+
+  // Stable identities: QuestionModal registers a window listener keyed on
+  // onDismiss, so an inline arrow would re-subscribe on every render.
+  const handleAnswer = useCallback(
+    (value: string) => engineRef.current?.answerQuestion(value) ?? false,
+    [],
+  );
+  const handleDismiss = useCallback(() => engineRef.current?.dismissQuestion(), []);
+
+  const { status, progress, error, paused } = snapshot;
+
+  return (
+    <div className="flex flex-col lg:flex-row gap-4 items-start">
+      <div className="w-full lg:flex-1 min-w-0">
+        <div className="relative rounded-lg border border-border bg-surface p-2 overflow-hidden">
+          <canvas ref={canvasRef} className="game-canvas mx-auto" />
+
+          {status === "loading" && (
+            <Overlay>
+              <p className="text-sm text-muted mb-3">Loading sprites…</p>
+              <div className="h-1 w-48 rounded-full bg-border overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-[width] duration-150"
+                  style={{ width: `${Math.round(progress * 100)}%` }}
+                />
+              </div>
+            </Overlay>
+          )}
+
+          {status === "error" && (
+            <Overlay>
+              <p className="text-sm text-red-400 max-w-xs text-center">{error}</p>
+            </Overlay>
+          )}
+
+          {status === "ready" && snapshot.question && (
+            <QuestionModal
+              key={snapshot.question.index}
+              question={snapshot.question}
+              onAnswer={handleAnswer}
+              onDismiss={handleDismiss}
+            />
+          )}
+
+          {status === "ready" && paused && !snapshot.question && (
+            <Overlay>
+              <p className="text-lg font-semibold mb-1">Paused</p>
+              <p className="text-xs text-muted">Press Esc or P to resume</p>
+            </Overlay>
+          )}
+
+          {toast && (
+            <div className="absolute left-1/2 top-4 -translate-x-1/2 rounded-md bg-accent-dim px-3 py-1.5 text-sm font-semibold text-accent shadow-lg">
+              {toast}
+            </div>
+          )}
+        </div>
+
+        {/* Directly under the canvas: on a phone anything below the controls
+            row falls under the fold and cannot be reached while playing. */}
+        <TouchControls onPress={handleTouch} />
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <LevelSelect
+            current={snapshot.level}
+            disabled={status !== "ready"}
+            onWarp={(id) => engineRef.current?.warpTo(id)}
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={status !== "ready"}
+              onClick={() => engineRef.current?.togglePause()}
+              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted disabled:opacity-40"
+            >
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <button
+              type="button"
+              disabled={status !== "ready"}
+              onClick={() => engineRef.current?.reset()}
+              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted disabled:opacity-40"
+            >
+              Restart
+            </button>
+          </div>
+        </div>
+
+        <p className="mt-3 text-xs text-muted">
+          <kbd className="font-mono">WASD</kbd> or arrow keys to move ·{" "}
+          <kbd className="font-mono">Esc</kbd> / <kbd className="font-mono">P</kbd> to
+          pause. Walk into a gate to be asked what is written underneath it. Answer
+          correctly and that word&rsquo;s tiles unlock — then walk through them to
+          reveal the letters.
+        </p>
+      </div>
+
+      <Hud snapshot={snapshot} />
+    </div>
+  );
+}
+
+function Overlay({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center bg-background/85">
+      {children}
+    </div>
+  );
+}

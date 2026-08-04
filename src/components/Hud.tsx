@@ -1,0 +1,94 @@
+import { LEVELS } from "@/game/levels";
+import type { GameSnapshot, WordStatus } from "@/game/engine";
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-border bg-background/50 px-3 py-2">
+      <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
+      <div className="text-sm font-medium tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+/**
+ * Three states, because solving and uncovering are separate steps: answering
+ * the question unlocks a word, but its letters only appear as you walk them.
+ */
+function WordChip({ word }: { word: WordStatus }) {
+  if (word.found) {
+    return (
+      <span
+        className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-accent-dim text-accent"
+        title="Uncovered"
+      >
+        {word.text}
+      </span>
+    );
+  }
+  if (word.solved) {
+    return (
+      <span
+        className="rounded px-1.5 py-0.5 text-[11px] font-medium border border-accent-dim text-accent/70"
+        title="Solved — walk the tiles to uncover it"
+      >
+        {word.text}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-border/60 text-muted"
+      title={`Not solved — ${word.length} letters`}
+    >
+      {"?".repeat(Math.min(word.length, 12))}
+    </span>
+  );
+}
+
+export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
+  const { words, level, levelName, wordsFound, wordsTotal, solvedCount } = snapshot;
+  const { objectsRemaining, objectsTotal } = snapshot;
+  const cleared = objectsTotal - objectsRemaining;
+
+  return (
+    <aside className="w-full lg:w-72 shrink-0 rounded-lg border border-border bg-surface p-4">
+      <div className="mb-3">
+        <div className="text-[11px] uppercase tracking-wider text-muted">
+          Region {level} of 3
+        </div>
+        <div className="text-base font-semibold text-accent">{levelName}</div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2 mb-4">
+        <Stat label="Solved" value={`${solvedCount}/${wordsTotal}`} />
+        <Stat label="Uncovered" value={`${wordsFound}/${wordsTotal}`} />
+        <Stat label="Gates" value={`${cleared}/${objectsTotal}`} />
+      </div>
+
+      <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+        {LEVELS.map((lvl) => {
+          const inLevel = words.filter((w) => w.level === lvl.id);
+          if (inLevel.length === 0) return null;
+          const found = inLevel.filter((w) => w.found).length;
+          return (
+            <div key={lvl.id}>
+              <div className="flex items-baseline justify-between mb-1.5">
+                <span className="text-[11px] uppercase tracking-wider text-muted">
+                  {lvl.name}
+                </span>
+                <span className="text-[11px] tabular-nums text-muted">
+                  {found}/{inLevel.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {inLevel.map((w) => (
+                  <WordChip key={w.index} word={w} />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+:root {
+  --background: #0b0a10;
+  --surface: #16141f;
+  --border: #2c2839;
+  --foreground: #e9e6f2;
+  --muted: #9b93b4;
+  --accent: #f2b45c;
+  --accent-dim: #6b4d1f;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-dim: var(--accent-dim);
+}
+
+body {
+  background:
+    radial-gradient(ellipse 90% 60% at 50% -10%, #241d33 0%, transparent 70%),
+    var(--background);
+  color: var(--foreground);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/*
+ * The source art is 16px scaled 3x. Nearest-neighbour is what keeps it crisp;
+ * the browser's default smoothing turns it to mush at any non-integer scale.
+ */
+.game-canvas {
+  image-rendering: pixelated;
+  display: block;
+  width: 100%;
+  max-width: 768px;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  touch-action: none;
+}
+
+/* Stop a long-press on the d-pad from selecting text or opening a callout. */
+.no-select {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
