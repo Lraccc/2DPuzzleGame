@@ -27,6 +27,13 @@ export const TICK_MS = 1000 / 60;
 /** Warrior.java: new Rectangle(8, 16, 32, 32), offset from worldX/worldY. */
 export const HITBOX = { x: 8, y: 16, w: 32, h: 32 } as const;
 
+/**
+ * How far the player may be eased onto the tile grid to make a turn possible.
+ * The corridors are one tile wide, so without this a turn only succeeds from 5
+ * of the 12 sub-tile positions. Half a tile covers every case.
+ */
+export const CORNER_ASSIST = TILE_SIZE / 2;
+
 /** The player never moves on screen; the world scrolls under them. */
 export const PLAYER_SCREEN_X = SCREEN_WIDTH / 2 - TILE_SIZE / 2; // 360
 export const PLAYER_SCREEN_Y = SCREEN_HEIGHT / 2 - TILE_SIZE / 2; // 264

@@ -9,13 +9,22 @@
  * were fixed on the way over from the Java, which are otherwise easy to regress
  * without noticing.
  */
-import { HITBOX, TILE_SIZE, WORLD_HEIGHT, WORLD_WIDTH } from "../src/game/constants";
-import { checkObject, checkTile } from "../src/game/collision";
+import { TILE_SIZE, WORLD_COLS, WORLD_ROWS } from "../src/game/constants";
+import { checkObject } from "../src/game/collision";
 import { createObjects, keyOf, type GameObject } from "../src/game/objects";
 import { Player } from "../src/game/player";
-import { PUZZLES, PuzzleState, WordTracker, missingClues, wordId } from "../src/game/words";
+import {
+  PUZZLES,
+  PuzzleState,
+  WordTracker,
+  hintBudget,
+  missingClues,
+  wordId,
+} from "../src/game/words";
 import { GATES, ACCESS } from "../src/game/data/objects";
 import { WORDS } from "../src/game/data/words";
+import { LEVELS } from "../src/game/levels";
+import { isWalkable, tileAt } from "../src/game/terrain";
 import type { InputState } from "../src/game/input";
 
 const NONE: InputState = { up: false, down: false, left: false, right: false };
@@ -245,39 +254,150 @@ console.log("\ncollision fixes (CollisionChecker.java bugs 1 and 2)");
 }
 
 // --------------------------------------------------------------------------
-console.log("\nworld bounds (Java bug 3: this used to throw and kill the thread)");
+console.log("\nterrain walkability");
 {
-  // The hitbox is inset from the sprite (8px left/right, 16px top), so the
-  // player legitimately walks a little past the tile grid before stopping.
-  // What must hold is that the collision body never leaves the world.
-  const objects = createObjects();
-  for (const [dir, col, row] of [
-    ["left", 0, 24],
-    ["up", 24, 0],
-    ["right", 49, 24],
-    ["down", 24, 49],
-  ] as const) {
-    const p = new Player(col, row);
-    for (let i = 0; i < 200; i++) p.update(held(dir), objects, () => false);
-    const inside =
-      p.worldX + HITBOX.x >= 0 &&
-      p.worldY + HITBOX.y >= 0 &&
-      p.worldX + HITBOX.x + HITBOX.w <= WORLD_WIDTH &&
-      p.worldY + HITBOX.y + HITBOX.h <= WORLD_HEIGHT;
-    assert(`walking ${dir} into the edge keeps the hitbox in the world`, inside);
+  let walkable = 0;
+  for (let row = 0; row < WORLD_ROWS; row++)
+    for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
+  check("walkable cells in the whole map", walkable, 306);
 
-    const before = { x: p.worldX, y: p.worldY };
-    for (let i = 0; i < 20; i++) p.update(held(dir), objects, () => false);
+  assert("floor is walkable", isWalkable(26, 9) && tileAt(26, 9).kind === "floor");
+  assert("letters are walkable", isWalkable(3, 8) && tileAt(3, 8).kind === "letter");
+  assert("walls block", !isWalkable(2, 8) && tileAt(2, 8).kind === "wall");
+  assert("rock blocks", !isWalkable(1, 8) && tileAt(1, 8).kind === "rock");
+  assert("lava blocks", !isWalkable(49, 8) && tileAt(49, 8).kind === "lava");
+  assert("off the map blocks", !isWalkable(-1, 0) && !isWalkable(WORLD_COLS, 0));
+
+  // Drift guard: the extract script hardcodes these, levels.ts owns them.
+  for (const level of LEVELS) {
     assert(
-      `walking ${dir} comes to a stop`,
-      p.worldX === before.x && p.worldY === before.y,
+      `level ${level.id} spawn ${level.spawn.join(",")} is walkable`,
+      isWalkable(level.spawn[0], level.spawn[1]),
     );
   }
+}
 
-  const edge = new Player(0, 24);
-  edge.worldX = -HITBOX.x; // hitbox flush with the world's left edge
-  edge.direction = "left";
-  assert("checkTile reports the edge", checkTile(edge));
+// --------------------------------------------------------------------------
+console.log("\nthe whole crossword is reachable on foot");
+{
+  // Flood fill the walkable region from each spawn. If a word's tiles are not
+  // reachable, part of the puzzle cannot be played at all.
+  const reached = new Set<string>();
+  for (const level of LEVELS) {
+    const stack = [keyOf(level.spawn[0], level.spawn[1])];
+    reached.add(stack[0]);
+    while (stack.length) {
+      const [col, row] = stack.pop()!.split(",").map(Number);
+      for (const [dc, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const nb = keyOf(col + dc, row + dr);
+        if (isWalkable(col + dc, row + dr) && !reached.has(nb)) {
+          reached.add(nb);
+          stack.push(nb);
+        }
+      }
+    }
+  }
+  const allGates = [...GATES.map(([c, r]) => keyOf(c, r)), keyOf(ACCESS[0], ACCESS[1])];
+  check("gates reachable from a spawn", allGates.filter((g) => reached.has(g)).length, 303);
+
+  const unreachableWords = PUZZLES.filter((p) =>
+    p.cells.some(([c, r]) => !reached.has(keyOf(c, r))),
+  );
+  check("answerable words that cannot be reached", unreachableWords.length, 0);
+  if (unreachableWords.length) console.log(`        ${unreachableWords.map((p) => p.text).join(", ")}`);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nwalls stop the player");
+{
+  // Terrain only -- an empty object map stands in for "every gate cleared".
+  const objects = new Map<string, GameObject>();
+  // Row 8 is GATEWAY (cols 3-9), a wall at col 10, then GAMEENGINE (cols 12-21).
+  // Clearing GATEWAY must not let the player walk straight into GAMEENGINE;
+  // that stretch has to be reached the long way round, through other words.
+  const p = new Player(9, 8);
+  for (let i = 0; i < 120; i++) p.update(held("right"), objects, () => false);
+  check("stopped by the wall at column 10", Math.floor(p.worldX / TILE_SIZE), 9);
+
+  // And the map edge, which in the Java threw and killed the game thread.
+  const edge = new Player(3, 2);
+  for (let i = 0; i < 200; i++) edge.update(held("up"), objects, () => false);
+  assert("cannot leave the map going north", edge.worldY >= 0);
+}
+
+// --------------------------------------------------------------------------
+console.log("\ncornering assist");
+{
+  const objects = new Map<string, GameObject>(); // no gates, just terrain
+  // Walk part-way down column 3 so the player sits mid-tile, then turn east
+  // along row 8. Without the assist this fails from 7 of 12 sub-tile offsets.
+  const offsets = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44];
+  let turned = 0;
+  for (const offset of offsets) {
+    const p = new Player(3, 8);
+    p.worldY = 8 * TILE_SIZE - offset; // 0 = tile-aligned, 44 = almost a tile north
+    const startX = p.worldX;
+    for (let i = 0; i < 40; i++) p.update(held("right"), objects, () => false);
+    if (p.worldX > startX) turned++;
+  }
+  check("sub-tile offsets that can still turn east", turned, offsets.length);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nhints");
+{
+  // Mirrors GameEngine.patternFor: a letter shows if its tile is already
+  // uncovered on the map, or if a hint has been spent on it.
+  const patternFor = (
+    puzzleIndex: number,
+    objects: Map<string, GameObject>,
+    hintsUsed: number,
+  ) => {
+    const puzzle = PUZZLES[puzzleIndex];
+    let budget = hintsUsed;
+    return puzzle.cells.map(([col, row], i) => {
+      if (!objects.has(keyOf(col, row))) return puzzle.text[i];
+      if (budget > 0) {
+        budget--;
+        return puzzle.text[i];
+      }
+      return null;
+    });
+  };
+  const render = (p: (string | null)[]) => p.map((c) => c ?? "_").join("");
+
+  check("budget is a third of the word, min 1: SEAL (4)", hintBudget(4), 1);
+  check("STRING (6)", hintBudget(6), 2);
+  check("GAMEENGINE (10)", hintBudget(10), 3);
+  check("ACCESSMODIFIER (14)", hintBudget(14), 4);
+  assert(
+    "a hint never reveals half a word or more",
+    PUZZLES.every((p) => hintBudget(p.text.length) < p.text.length / 2),
+  );
+
+  const string = puzzleNamed("STRING@V3,3");
+  const fresh = createObjects();
+  check("no hints: all blank", render(patternFor(string, fresh, 0)), "______");
+  check("one hint fills the leftmost blank", render(patternFor(string, fresh, 1)), "S_____");
+  check("two hints", render(patternFor(string, fresh, 2)), "ST____");
+
+  // Crossing letters come free. GATEWAY shares its G at (3,8) with STRING, so
+  // uncovering STRING must fill that square in for GATEWAY without a hint.
+  const w = newWorld();
+  run(60, "down", w);
+  w.puzzles.answer(string, "STRING");
+  walkUntil(w, "down", (x) => tileRow(x.player) === 8);
+  const gateway = puzzleNamed("GATEWAY@H3,8");
+  check(
+    "GATEWAY inherits the G that STRING uncovered",
+    render(patternFor(gateway, w.objects, 0)),
+    "G______",
+  );
+  check(
+    "a hint then fills the next blank, not the G again",
+    render(patternFor(gateway, w.objects, 1)),
+    "GA_____",
+  );
 }
 
 // --------------------------------------------------------------------------

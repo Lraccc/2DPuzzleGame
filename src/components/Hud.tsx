@@ -59,10 +59,13 @@ export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
         <div className="text-base font-semibold text-accent">{levelName}</div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 mb-4">
+      <div className="grid grid-cols-2 gap-2 mb-2">
         <Stat label="Solved" value={`${solvedCount}/${wordsTotal}`} />
         <Stat label="Uncovered" value={`${wordsFound}/${wordsTotal}`} />
+      </div>
+      <div className="grid grid-cols-2 gap-2 mb-4">
         <Stat label="Gates" value={`${cleared}/${objectsTotal}`} />
+        <Stat label="Hints used" value={String(snapshot.hintsSpent)} />
       </div>
 
       <div className="space-y-3 max-h-72 overflow-y-auto pr-1">

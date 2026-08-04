@@ -90,6 +90,15 @@ export const missingClues = (): string[] =>
   PUZZLES.filter((p) => !CLUES[p.id]).map((p) => p.id);
 
 /**
+ * How many letters a player may buy as hints for a word.
+ *
+ * A third of the word, rounded down, and never fewer than one. Deliberately shy
+ * of half: a hint should narrow the field, not hand over the answer. SEAL gets
+ * 1, STRING 2, GAMEENGINE 3, ACCESSMODIFIER 4.
+ */
+export const hintBudget = (length: number) => Math.max(1, Math.floor(length / 3));
+
+/**
  * Which words are solved, and therefore which gate tiles the player may clear.
  *
  * A tile is walkable if no curated word covers it (the 34 connector tiles that

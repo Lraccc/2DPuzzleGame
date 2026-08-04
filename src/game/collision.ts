@@ -1,6 +1,5 @@
-import { HITBOX, PLAYER_SPEED, TILE_SIZE, WORLD_COLS, WORLD_ROWS, type Direction } from "./constants";
-import { MAP } from "./data/map";
-import { SOLID_TILE_IDS } from "./tiles";
+import { HITBOX, TILE_SIZE, type Direction } from "./constants";
+import { isWalkable } from "./terrain";
 import { keyOf, type GameObject } from "./objects";
 
 export interface Collider {
@@ -10,57 +9,85 @@ export interface Collider {
   direction: Direction;
 }
 
-/** The hitbox in world space, offset by one step in `direction`. */
-function proposedBox(c: Collider) {
-  let x = c.worldX + HITBOX.x;
-  let y = c.worldY + HITBOX.y;
-  switch (c.direction) {
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The hitbox in world space at an arbitrary position. */
+export const boxAt = (worldX: number, worldY: number): Box => ({
+  x: worldX + HITBOX.x,
+  y: worldY + HITBOX.y,
+  w: HITBOX.w,
+  h: HITBOX.h,
+});
+
+export function step(worldX: number, worldY: number, direction: Direction, speed: number) {
+  switch (direction) {
     case "up":
-      y -= c.speed;
-      break;
+      return { worldX, worldY: worldY - speed };
     case "down":
-      y += c.speed;
-      break;
+      return { worldX, worldY: worldY + speed };
     // FIX (CollisionChecker.java:94, :105): the Java nudges solidArea.y for the
     // left and right cases, so horizontal object collision tested the wrong
     // axis entirely and gates could be walked through sideways.
     case "left":
-      x -= c.speed;
-      break;
+      return { worldX: worldX - speed, worldY };
     case "right":
-      x += c.speed;
-      break;
+      return { worldX: worldX + speed, worldY };
   }
-  return { x, y, w: HITBOX.w, h: HITBOX.h };
+}
+
+/** The tile range a box overlaps. Edge-exclusive, matching Rectangle.intersects. */
+export function cellsOf(box: Box) {
+  return {
+    leftCol: Math.floor(box.x / TILE_SIZE),
+    rightCol: Math.floor((box.x + box.w - 1) / TILE_SIZE),
+    topRow: Math.floor(box.y / TILE_SIZE),
+    bottomRow: Math.floor((box.y + box.h - 1) / TILE_SIZE),
+  };
 }
 
 /**
- * Tile collision.
+ * Terrain collision. Reads `isWalkable` from the terrain grid, so the player
+ * can only stand on floor and letter tiles -- walls, rock, ash, grass, crystal
+ * and lava all block, as does anything off the edge of the map.
  *
  * Two fixes over CollisionChecker.checkTile:
  *  - line 18 computed playerRightCol from playerLeftWorldX, so the right edge
  *    of the hitbox was never tested;
  *  - there was no world-bounds check, so stepping off the 50x50 map indexed
  *    mapTileNum out of range and the exception killed the game thread outright
- *    (GamePanel.run only catches InterruptedException).
- *
- * Note this currently never blocks, because SOLID_TILE_IDS is empty -- see the
- * comment there. The bounds clamp does still apply.
+ *    (GamePanel.run only catches InterruptedException). `isWalkable` reports
+ *    out-of-bounds as blocked, which handles it.
  */
-export function checkTile(c: Collider): boolean {
-  const box = proposedBox(c);
-  const leftCol = Math.floor(box.x / TILE_SIZE);
-  const rightCol = Math.floor((box.x + box.w - 1) / TILE_SIZE);
-  const topRow = Math.floor(box.y / TILE_SIZE);
-  const bottomRow = Math.floor((box.y + box.h - 1) / TILE_SIZE);
-
-  if (leftCol < 0 || rightCol >= WORLD_COLS || topRow < 0 || bottomRow >= WORLD_ROWS) {
-    return true; // walk into the edge of the world and simply stop
-  }
-
+export function blockedByTerrain(worldX: number, worldY: number): boolean {
+  const { leftCol, rightCol, topRow, bottomRow } = cellsOf(boxAt(worldX, worldY));
   for (let row = topRow; row <= bottomRow; row++) {
     for (let col = leftCol; col <= rightCol; col++) {
-      if (SOLID_TILE_IDS.has(MAP[row][col])) return true;
+      if (!isWalkable(col, row)) return true;
+    }
+  }
+  return false;
+}
+
+export function checkTile(c: Collider): boolean {
+  const next = step(c.worldX, c.worldY, c.direction, c.speed);
+  return blockedByTerrain(next.worldX, next.worldY);
+}
+
+/** Whether a solid object overlaps the hitbox at this position. */
+export function blockedByObjects(
+  worldX: number,
+  worldY: number,
+  objects: Map<string, GameObject>,
+): boolean {
+  const { leftCol, rightCol, topRow, bottomRow } = cellsOf(boxAt(worldX, worldY));
+  for (let row = topRow; row <= bottomRow; row++) {
+    for (let col = leftCol; col <= rightCol; col++) {
+      if (objects.get(keyOf(col, row))?.solid) return true;
     }
   }
   return false;
@@ -85,11 +112,8 @@ export interface ObjectHit {
  * called once with a single index even when the hitbox straddles two tiles.
  */
 export function checkObject(c: Collider, objects: Map<string, GameObject>): ObjectHit {
-  const box = proposedBox(c);
-  const leftCol = Math.floor(box.x / TILE_SIZE);
-  const rightCol = Math.floor((box.x + box.w - 1) / TILE_SIZE);
-  const topRow = Math.floor(box.y / TILE_SIZE);
-  const bottomRow = Math.floor((box.y + box.h - 1) / TILE_SIZE);
+  const next = step(c.worldX, c.worldY, c.direction, c.speed);
+  const { leftCol, rightCol, topRow, bottomRow } = cellsOf(boxAt(next.worldX, next.worldY));
 
   let blocked = false;
   let target: GameObject | null = null;
@@ -104,5 +128,3 @@ export function checkObject(c: Collider, objects: Map<string, GameObject>): Obje
   }
   return { blocked, target };
 }
-
-export const DEFAULT_SPEED = PLAYER_SPEED;

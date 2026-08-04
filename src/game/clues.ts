@@ -1,10 +1,12 @@
 /**
  * Clues for every curated word in the map.
  *
- * Authored content -- this is the one part of the game with no counterpart in
- * the Java original, which had no questions at all. Edit freely; the wording is
- * not load-bearing. What IS load-bearing is that every curated word has an
- * entry, which `assertCluesComplete()` checks at startup.
+ * General knowledge, pitched at a high-school reader -- no specialist
+ * vocabulary required. Note the *answers* are fixed by the map art: the letter
+ * tiles physically spell these words, so a clue can be rewritten freely but the
+ * word it points to cannot change without redrawing the crossword. A handful
+ * (GAMEENGINE, ACCESSMODIFIER, SUBSTRING, CONST) are compounds or
+ * abbreviations, and are clued as word puzzles rather than definitions.
  *
  * Keys are stable word ids (`TEXT@DIRcol,row`) rather than array indices, so
  * re-running `npm run extract` cannot silently shuffle clues onto other words.
@@ -21,63 +23,85 @@ export interface Clue {
 
 export const CLUES: Record<string, Clue> = {
   // ---- Region 1: The Crystal Vault -------------------------------------
-  "STRING@V3,3": { clue: "A sequence of characters treated as a single value." },
-  "PROXY@V9,4": { clue: "A stand-in object that controls access to another one." },
-  "AGENDA@V12,7": { clue: "The ordered list of items to be worked through in a meeting." },
-  "GATEWAY@H3,8": { clue: "The network node that traffic passes through to reach another network." },
-  "WIRELESS@V7,8": { clue: "Networking without cables." },
+  "STRING@V3,3": { clue: "A thin cord of twisted fibre, used for tying up parcels." },
+  "PROXY@V9,4": { clue: "A person given authority to vote or act on someone else's behalf." },
+  "AGENDA@V12,7": { clue: "The list of items to be discussed at a meeting." },
+  "GATEWAY@H3,8": { clue: "An opening in a wall or fence fitted with a gate; a way in." },
+  "WIRELESS@V7,8": { clue: "Working without cables. Wi-Fi and Bluetooth are both this." },
   "GAMEENGINE@H12,8": {
-    clue: "The reusable software framework a video game is built on top of. Two words.",
+    clue: "Two words: the software that video games are built with. The second word is also the part that powers a car.",
     accept: ["GAME ENGINE"],
   },
-  "EXECUTE@V21,8": { clue: "To actually run a program or a statement." },
-  "NULLIFY@H12,10": { clue: "To make something legally void, or to reduce it to nothing." },
-  "LANGUAGE@H7,12": { clue: "Java, Python and TypeScript are each one of these." },
-  "COMPILE@H15,14": { clue: "To translate source code into a form the machine can run." },
-  "CANCEL@V15,14": { clue: "To stop an operation before it finishes." },
-  "SUBSTRING@H4,15": { clue: "A contiguous run of characters taken from inside a larger string." },
-  "INFER@V10,15": { clue: "What a compiler does when it works out a type you did not write down." },
-  "PATCH@V12,19": { clue: "A small update issued to fix a defect." },
-  "SEAL@V17,19": { clue: "To close something so it cannot be opened or extended." },
-  "CLASSLESS@H12,22": { clue: "Having no class -- said of an IP addressing scheme, or of bad manners." },
+  "EXECUTE@V21,8": { clue: "To carry out a plan or an order." },
+  "NULLIFY@H12,10": { clue: "To make something legally void, so that it no longer counts." },
+  "LANGUAGE@H7,12": { clue: "English, Filipino and Spanish are each an example of this." },
+  "COMPILE@H15,14": {
+    clue: "To gather facts from many sources and put them together into one list or report.",
+  },
+  "CANCEL@V15,14": { clue: "To call off an event that had been planned." },
+  "SUBSTRING@H4,15": {
+    clue: "A shorter run of letters taken from inside a longer one. Begins with a prefix meaning 'under' or 'part of'.",
+  },
+  "INFER@V10,15": {
+    clue: "To work out a conclusion from evidence, rather than being told it directly.",
+  },
+  "PATCH@V12,19": { clue: "A small piece of cloth sewn over a hole to mend it." },
+  "SEAL@V17,19": {
+    clue: "An Arctic sea mammal; also, to close something so tightly that nothing gets in or out.",
+  },
+  "CLASSLESS@H12,22": { clue: "Showing no style, taste or good manners." },
 
   // ---- Region 2: The Ember Wastes --------------------------------------
-  "RECURRENCE@H34,3": { clue: "Something happening again; also the relation that defines a term from earlier ones." },
-  "RANDOM@V34,3": { clue: "Unpredictable, chosen without pattern." },
-  "CONST@V42,3": { clue: "The keyword declaring a binding that cannot be reassigned." },
-  "FUNCTION@H27,5": { clue: "A named, reusable block of code that can take arguments and return a value." },
-  "FLOAT@V27,5": { clue: "The primitive type holding a number with a fractional part." },
+  "RECURRENCE@H34,3": { clue: "When something happens again after it had stopped." },
+  "RANDOM@V34,3": { clue: "Chosen with no pattern or plan, like a number in a lottery draw." },
+  "CONST@V42,3": {
+    clue: "The five-letter abbreviation written in front of a value that must never change.",
+  },
+  "FUNCTION@H27,5": { clue: "The purpose a thing is designed to serve." },
+  "FLOAT@V27,5": { clue: "To rest on the surface of water without sinking." },
   "ALARMING@H30,8": { clue: "Causing sudden worry or fear." },
-  "ASSIGN@V30,8": { clue: "To give a variable a value." },
-  "INHERITANCE@H30,11": { clue: "The mechanism by which a class takes on the members of a parent class." },
-  "MAIN@H27,13": { clue: "The method a Java program starts from." },
-  "MODULE@V27,13": { clue: "A self-contained unit of code that can be imported elsewhere." },
-  "SOLUTION@H33,14": { clue: "The answer to a problem." },
-  "INTERFACE@H33,16": { clue: "A contract of method signatures a class promises to implement." },
-  "EXECUTE@H27,18": { clue: "To carry out an instruction." },
-  "CYCLE@V30,18": { clue: "A sequence that returns to where it began; a loop in a graph." },
+  "ASSIGN@V30,8": { clue: "To hand someone a task, or to give something a value." },
+  "INHERITANCE@H30,11": { clue: "Money or property received from a relative who has died." },
+  "MAIN@H27,13": { clue: "The largest or most important one — as in the ___ road." },
+  "MODULE@V27,13": {
+    clue: "A self-contained unit of a course of study, or a detachable part of a spacecraft.",
+  },
+  "SOLUTION@H33,14": {
+    clue: "The answer to a problem; in chemistry, a liquid with something dissolved in it.",
+  },
+  "INTERFACE@H33,16": {
+    clue: "The point where two systems meet — like the screen and buttons you use on a phone.",
+  },
+  "EXECUTE@H27,18": { clue: "To put a decision into action." },
+  "CYCLE@V30,18": { clue: "A series of events that repeats in the same order, like the water ___." },
 
   // ---- Region 3: The Overgrowth ----------------------------------------
   "ACCESSMODIFIER@V14,29": {
-    clue: "Keywords like public, private and protected are each one of these. Two words.",
+    clue: "Two words. The first means 'a way to get in'; the second means 'something that changes or limits another thing'.",
     accept: ["ACCESS MODIFIER"],
   },
-  "ENCAPSULATION@H12,31": { clue: "Bundling data together with the methods that operate on it, and hiding the internals." },
-  "STATIC@V17,31": { clue: "Belonging to the class itself rather than to any one instance." },
+  "ENCAPSULATION@H12,31": {
+    clue: "Enclosing something completely, the way a capsule surrounds medicine.",
+  },
+  "STATIC@V17,31": {
+    clue: "Not moving or changing; also the crackling noise from a badly tuned radio.",
+  },
   "IDHERITANCE@V22,31": {
     // The map art spells this with a D. The tiles cannot be changed, so both spellings pass.
-    clue: "Deriving a subclass from a superclass. (Note: the tiles here are misspelled -- either spelling is accepted.)",
+    clue: "What is passed down from parents to children, such as eye colour. (The tiles here are misspelled — either spelling is accepted.)",
     accept: ["INHERITANCE"],
   },
-  "CONSTRUCTOR@V31,32": { clue: "The special method invoked when an object is created." },
-  "STATE@H14,34": { clue: "The current values held by an object; what changes when you mutate it." },
-  "CLASS@V25,39": { clue: "The blueprint an object is created from." },
-  "OBJECT@H27,39": { clue: "An individual instance created from a class." },
-  "OVERLOAD@V27,39": { clue: "To define several methods with the same name but different parameters." },
-  "INTERFACE@H19,41": { clue: "The boundary across which two components communicate." },
+  "CONSTRUCTOR@V31,32": { clue: "A person or company whose work is putting up buildings." },
+  "STATE@H14,34": {
+    clue: "The condition something is in; also a region of a country, such as Texas.",
+  },
+  "CLASS@V25,39": { clue: "A group of students taught together." },
+  "OBJECT@H27,39": { clue: "A material thing that can be seen and touched." },
+  "OVERLOAD@V27,39": { clue: "To put too great a burden or demand on something." },
+  "INTERFACE@H19,41": { clue: "The boundary across which two things meet and communicate." },
   "ABTRACTION@H27,45": {
     // Also misspelled in the map art -- the S is missing.
-    clue: "Hiding complexity behind a simpler surface. (Note: the tiles here are misspelled -- either spelling is accepted.)",
+    clue: "Thinking in general ideas rather than in concrete examples. (The tiles here are misspelled — either spelling is accepted.)",
     accept: ["ABSTRACTION"],
   },
 };

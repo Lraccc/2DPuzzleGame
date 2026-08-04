@@ -4,14 +4,40 @@ import { useEffect, useRef, useState } from "react";
 import { LEVELS } from "@/game/levels";
 import type { QuestionPrompt } from "@/game/engine";
 
+/**
+ * The answer as crossword blanks. Letters appear here either because their tile
+ * is already uncovered on the map -- typically from a word that crosses this one
+ * -- or because the player spent a hint.
+ */
+function Pattern({ pattern }: { pattern: (string | null)[] }) {
+  return (
+    <div className="flex flex-wrap gap-1 mb-4" aria-label="Known letters">
+      {pattern.map((ch, i) => (
+        <span
+          key={i}
+          className={`grid h-7 w-6 place-items-center rounded border font-mono text-sm font-semibold ${
+            ch
+              ? "border-accent-dim bg-accent-dim/40 text-accent"
+              : "border-border bg-background text-muted"
+          }`}
+        >
+          {ch ?? ""}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function QuestionModal({
   question,
   onAnswer,
+  onHint,
   onDismiss,
 }: {
   question: QuestionPrompt;
   /** @returns true if the answer was accepted. */
   onAnswer: (value: string) => boolean;
+  onHint: () => void;
   onDismiss: () => void;
 }) {
   const [value, setValue] = useState("");
@@ -60,9 +86,11 @@ export default function QuestionModal({
           {levelName} · {question.length} letters
         </div>
 
-        <p id="question-clue" className="text-base leading-relaxed mb-4">
+        <p id="question-clue" className="text-base leading-relaxed mb-3">
           {question.clue}
         </p>
+
+        <Pattern pattern={question.pattern} />
 
         <form onSubmit={submit}>
           <input
@@ -94,7 +122,22 @@ export default function QuestionModal({
             )}
           </div>
 
-          <div className="mt-3 flex items-center justify-end gap-2">
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onHint}
+              disabled={question.hintsLeft <= 0}
+              title={
+                question.hintsLeft > 0
+                  ? "Reveal one more letter"
+                  : "No hints left for this word"
+              }
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted hover:text-accent hover:border-accent-dim disabled:opacity-40 disabled:hover:text-muted disabled:hover:border-border"
+            >
+              {question.hintsLeft > 0 ? `Hint (${question.hintsLeft})` : "No hints left"}
+            </button>
+
+            <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onDismiss}
@@ -109,6 +152,7 @@ export default function QuestionModal({
             >
               Answer
             </button>
+            </div>
           </div>
         </form>
       </div>

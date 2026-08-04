@@ -2,15 +2,21 @@
  * One-off generator: reads the original Java project and emits the TypeScript
  * data modules the game runs on. Run it once, commit the output.
  *
- *   node scripts/extract-data.mjs
+ *   npm run extract
  *
- * The Java source is the only authority for this data. `AssetSetter.setObject()`
- * is 1200 lines of hand-written `gp.obj[i] = new Obj_Gate(); ... worldX = N *
- * tileSize;` and transcribing 310 entries by hand would be unverifiable, so we
- * parse it instead and assert the totals below. If an assertion fails, the parse
- * is wrong -- fix it before touching anything else.
+ * The Java source is the only authority for the crossword layout.
+ * `AssetSetter.setObject()` is 1200 lines of hand-written
+ * `gp.obj[i] = new Obj_Gate(); ... worldX = N * tileSize;` and transcribing 310
+ * entries by hand would be unverifiable, so we parse it instead and assert the
+ * totals below. If an assertion fails, the parse is wrong -- fix it before
+ * touching anything else.
+ *
+ * Output:
+ *   data/terrain.ts   the map as one editable character grid (see TERRAIN_CHARS)
+ *   data/objects.ts   gate coordinates
+ *   data/words.ts     the hidden words and the cells they occupy
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +30,35 @@ const WORLD_ROWS = 50;
 const LETTER_MIN = 35; // tile id 35 == 'A'
 const LETTER_MAX = 60; // tile id 60 == 'Z'
 
+/** Must match LEVELS in src/game/levels.ts; verify-gameplay.ts asserts it. */
+const SPAWNS = [
+  [3, 2],
+  [26, 9],
+  [12, 30],
+];
+
+/**
+ * Original tile id -> scenery character. Only used for cells OUTSIDE the
+ * walkable corridor, which is why nothing here is walkable.
+ *
+ * The Java's ids 12-20 and 22-26 are a nine-slice stone frame drawn around the
+ * crossword corridors; they all collapse to plain wall. Ids 18, 24 and 33 are
+ * loaded by TileManager but never actually placed in map01.txt.
+ */
+const SCENERY = {
+  10: ",", // hole.png       -- cave rock, the bulk of region 1
+  11: "#", // Ground1.3.png  -- region 1 border
+  12: "#", 13: "#", 14: "#", 15: "#", 16: "#", 17: "#", 18: ",",
+  19: "#", 20: "#", 22: "#", 23: "#", 24: "#", 25: "#", 26: "#",
+  21: "*", // Crystal.png
+  27: "^", // Ground1.14.png -- scorched ash, the bulk of region 2
+  28: "~", // Fire.png
+  29: "#", 30: "#", 31: "#",
+  32: ";", // Ground1.18.png -- grass, the bulk of region 3
+  33: ";", // Grass.png
+  34: "#",
+};
+
 // Expected totals, derived from the Java. Any drift means a bad parse.
 // Region counts are post-dedupe: the Java writes 103/118/89 objects by index
 // range, and the 7 duplicated coordinates fall 4/2/1 across the three levels.
@@ -35,6 +70,7 @@ const EXPECT = {
   duplicates: 7,
   uncoveredLetters: 0,
   regionCounts: { 1: 99, 2: 116, 3: 88 },
+  walkableCells: 306, // 303 corridor + 3 spawns
 };
 
 const problems = [];
@@ -49,25 +85,27 @@ if (!existsSync(JAVA)) {
   process.exit(1);
 }
 
+const key = (col, row) => `${col},${row}`;
+
 // --------------------------------------------------------------------------
-// 1. Map. Java stores it col-major as mapTileNum[col][row]; we emit row-major
-//    MAP[row][col] because that matches how the file itself reads.
+// 1. The original tile-id grid.
 // --------------------------------------------------------------------------
 const mapText = readFileSync(join(JAVA, "res", "maps", "map01.txt"), "utf8");
-const MAP = mapText
+const IDS = mapText
   .trim()
   .split(/\r?\n/)
   .map((line) => line.trim().split(/\s+/).map(Number));
 
 console.log("\nmap01.txt");
-check("rows", MAP.length, WORLD_ROWS);
-check("cols (every row)", MAP.every((r) => r.length === WORLD_COLS) ? WORLD_COLS : -1, WORLD_COLS);
+check("rows", IDS.length, WORLD_ROWS);
+check("cols (every row)", IDS.every((r) => r.length === WORLD_COLS) ? WORLD_COLS : -1, WORLD_COLS);
 
 const isLetterId = (id) => id >= LETTER_MIN && id <= LETTER_MAX;
+const letterOf = (id) => String.fromCharCode(65 + id - LETTER_MIN);
 const letterCells = new Set();
 for (let row = 0; row < WORLD_ROWS; row++) {
   for (let col = 0; col < WORLD_COLS; col++) {
-    if (isLetterId(MAP[row][col])) letterCells.add(`${col},${row}`);
+    if (isLetterId(IDS[row][col])) letterCells.add(key(col, row));
   }
 }
 check("letter cells", letterCells.size, EXPECT.letterCells);
@@ -88,20 +126,17 @@ console.log("\nAssetSetter.java");
 console.log(`        indices ${Math.min(...parsed.map((p) => p.index))}-${Math.max(...parsed.map((p) => p.index))} (281, 282 and 288 are never assigned)`);
 check("parsed entries", parsed.length, EXPECT.parsedEntries);
 
-// The Java assigns 310 of 400 slots; indices 281, 282 and 288 are never set.
-// Dedupe: 7 coordinates are written twice, which in the original forces two
-// touches to clear one square because checkObject() returns the LAST hit.
 const seen = new Set();
 const gates = [];
 let access = null;
 let duplicates = 0;
 for (const p of parsed) {
-  const key = `${p.col},${p.row}`;
-  if (seen.has(key)) {
+  const cell = key(p.col, p.row);
+  if (seen.has(cell)) {
     duplicates++;
     continue;
   }
-  seen.add(key);
+  seen.add(cell);
   if (p.cls === "Obj_EmptyTile") access = [p.col, p.row];
   else gates.push([p.col, p.row]);
 }
@@ -111,30 +146,83 @@ check("gates after dedupe", gates.length, EXPECT.gatesAfterDedupe);
 check("duplicate coords dropped", duplicates, EXPECT.duplicates);
 console.log(`  ok    access pickup at (${access?.join(", ")})`);
 
-// Every letter must start the game hidden -- that is the whole premise.
-const uncovered = [...letterCells].filter((k) => !seen.has(k));
+const uncovered = [...letterCells].filter((c) => !seen.has(c));
 check("letters left uncovered", uncovered.length, EXPECT.uncoveredLetters);
 
 // --------------------------------------------------------------------------
-// 3. Levels. The three "levels" are three regions of one continuous 50x50 map.
+// 3. Regions.
 // --------------------------------------------------------------------------
 const regionOf = (col, row) => (row >= 26 ? 3 : col >= 25 ? 2 : 1);
 const regionCounts = { 1: 0, 2: 0, 3: 0 };
-for (const key of seen) {
-  const [col, row] = key.split(",").map(Number);
+for (const cell of seen) {
+  const [col, row] = cell.split(",").map(Number);
   regionCounts[regionOf(col, row)]++;
 }
 console.log("\nregions");
 for (const level of [1, 2, 3]) check(`level ${level} objects`, regionCounts[level], EXPECT.regionCounts[level]);
 
 // --------------------------------------------------------------------------
-// 4. Words: runs of >= 3 letter tiles, horizontal and vertical.
+// 4. Terrain. The walkable region is exactly the crossword corridor plus the
+//    three spawn tiles -- everything else is scenery.
+//
+//    This is deliberate. The corridor is one tile wide, so the gates are the
+//    only way through it; if the surrounding ground were walkable the player
+//    could stroll around a locked word and never answer its question.
 // --------------------------------------------------------------------------
-const letterOf = (id) => String.fromCharCode(65 + id - LETTER_MIN);
+const walkable = new Set([...seen, ...SPAWNS.map(([c, r]) => key(c, r))]);
+check("walkable cells", walkable.size, EXPECT.walkableCells);
 
-// Words the map was authored to contain. Everything else the scan turns up is
-// either an accidental cross-read of two intersecting words or, in two cases,
-// a typo baked into the original art (IDHERITANCE, ABTRACTION) -- both kept.
+const grid = [];
+for (let row = 0; row < WORLD_ROWS; row++) {
+  let line = "";
+  for (let col = 0; col < WORLD_COLS; col++) {
+    const id = IDS[row][col];
+    const cell = key(col, row);
+    if (walkable.has(cell)) {
+      // Letters stay letters so they can be drawn once uncovered.
+      line += isLetterId(id) ? letterOf(id) : ".";
+    } else {
+      const ch = SCENERY[id];
+      if (!ch) {
+        problems.push(`no scenery mapping for tile id ${id} at ${cell}`);
+        line += ",";
+      } else {
+        line += ch;
+      }
+    }
+  }
+  grid.push(line);
+}
+
+// Reachability: from each spawn, a flood fill across walkable cells must reach
+// every one of that region's gates. If it does not, part of the crossword is
+// unsolvable and the map is broken.
+console.log("\nreachability");
+for (const [i, [sc, sr]] of SPAWNS.entries()) {
+  const level = i + 1;
+  const stack = [key(sc, sr)];
+  const reached = new Set(stack);
+  while (stack.length) {
+    const [col, row] = stack.pop().split(",").map(Number);
+    for (const [dc, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      const nb = key(col + dc, row + dr);
+      if (walkable.has(nb) && !reached.has(nb)) {
+        reached.add(nb);
+        stack.push(nb);
+      }
+    }
+  }
+  const target = [...seen].filter((c) => {
+    const [col, row] = c.split(",").map(Number);
+    return regionOf(col, row) === level;
+  });
+  const missed = target.filter((c) => !reached.has(c));
+  check(`level ${level}: gates reachable from spawn`, target.length - missed.length, target.length);
+}
+
+// --------------------------------------------------------------------------
+// 5. Words: runs of >= 3 letter tiles, horizontal and vertical.
+// --------------------------------------------------------------------------
 const CURATED = new Set([
   "STRING", "GATEWAY", "GAMEENGINE", "PROXY", "NULLIFY", "INFER", "AGENDA",
   "LANGUAGE", "PATCH", "COMPILE", "SUBSTRING", "CANCEL", "SEAL", "EXECUTE",
@@ -147,23 +235,15 @@ const CURATED = new Set([
 const words = [];
 const pushRun = (run, dir) => {
   if (run.length < 3) return;
-  const text = run.map(([c, r]) => letterOf(MAP[r][c])).join("");
+  const text = run.map(([c, r]) => letterOf(IDS[r][c])).join("");
   const [col, row] = run[0];
-  words.push({
-    text,
-    dir,
-    col,
-    row,
-    cells: run,
-    curated: CURATED.has(text),
-    level: regionOf(col, row),
-  });
+  words.push({ text, dir, col, row, cells: run, curated: CURATED.has(text), level: regionOf(col, row) });
 };
 
 for (let row = 0; row < WORLD_ROWS; row++) {
   let run = [];
   for (let col = 0; col <= WORLD_COLS; col++) {
-    if (col < WORLD_COLS && isLetterId(MAP[row][col])) run.push([col, row]);
+    if (col < WORLD_COLS && isLetterId(IDS[row][col])) run.push([col, row]);
     else {
       pushRun(run, "H");
       run = [];
@@ -173,7 +253,7 @@ for (let row = 0; row < WORLD_ROWS; row++) {
 for (let col = 0; col < WORLD_COLS; col++) {
   let run = [];
   for (let row = 0; row <= WORLD_ROWS; row++) {
-    if (row < WORLD_ROWS && isLetterId(MAP[row][col])) run.push([col, row]);
+    if (row < WORLD_ROWS && isLetterId(IDS[row][col])) run.push([col, row]);
     else {
       pushRun(run, "V");
       run = [];
@@ -186,10 +266,9 @@ console.log("\nwords");
 console.log(`  ok    found ${words.length} runs of 3+ letters (${words.filter((w) => w.curated).length} curated)`);
 const missing = [...CURATED].filter((t) => !words.some((w) => w.text === t));
 check("curated words not found in map", missing.length, 0);
-if (missing.length) console.log(`        missing: ${missing.join(", ")}`);
 
 // --------------------------------------------------------------------------
-// 5. Emit.
+// 6. Emit.
 // --------------------------------------------------------------------------
 if (problems.length) {
   console.error(`\n${problems.length} assertion(s) failed. Nothing written.`);
@@ -201,11 +280,26 @@ mkdirSync(OUT, { recursive: true });
 const banner = "// GENERATED by scripts/extract-data.mjs from ../JAVAPuzzGame. Do not edit by hand.\n";
 
 writeFileSync(
-  join(OUT, "map.ts"),
+  join(OUT, "terrain.ts"),
   `${banner}
-/** Tile ids by [row][col]. 10-34 terrain, 35-60 letters A-Z. */
-export const MAP: readonly (readonly number[])[] = [
-${MAP.map((r) => `  [${r.join(",")}],`).join("\n")}
+/**
+ * The map, one character per tile. Row 0 is the north edge.
+ *
+ *   .        floor -- walkable
+ *   A-Z      a crossword letter -- walkable, drawn once uncovered
+ *   #        stone wall
+ *   ,        cave rock      (region 1)
+ *   ^        scorched ash   (region 2)
+ *   ;        grass          (region 3)
+ *   *        crystal
+ *   ~        lava
+ *
+ * Only '.' and letters can be walked on. To carve a new passage, change a
+ * scenery character to '.'; to wall one off, do the reverse. Keep every row
+ * exactly ${WORLD_COLS} characters long -- parseTerrain() throws otherwise.
+ */
+export const TERRAIN_ROWS: readonly string[] = [
+${grid.map((line) => `  ${JSON.stringify(line)},`).join("\n")}
 ];
 `,
 );
@@ -250,4 +344,7 @@ ${words
 `,
 );
 
-console.log(`\nWrote map.ts, objects.ts, words.ts to src/game/data/\n`);
+// map.ts was the raw tile-id grid; terrain.ts replaces it.
+rmSync(join(OUT, "map.ts"), { force: true });
+
+console.log(`\nWrote terrain.ts, objects.ts, words.ts to src/game/data/\n`);

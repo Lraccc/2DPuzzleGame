@@ -53,6 +53,9 @@ export default function GameCanvas() {
     [],
   );
   const handleDismiss = useCallback(() => engineRef.current?.dismissQuestion(), []);
+  const handleHint = useCallback(() => {
+    engineRef.current?.takeHint();
+  }, []);
 
   const { status, progress, error, paused } = snapshot;
 
@@ -85,6 +88,7 @@ export default function GameCanvas() {
               key={snapshot.question.index}
               question={snapshot.question}
               onAnswer={handleAnswer}
+              onHint={handleHint}
               onDismiss={handleDismiss}
             />
           )}

@@ -8,14 +8,14 @@ import {
   WORLD_COLS,
   WORLD_ROWS,
 } from "./constants";
-import { ACCESS_SRC, GATE_SRC, WARRIOR_SRC, loadAssets, type ImageBank } from "./assets";
-import { MAP } from "./data/map";
+import { WARRIOR_SRC, loadAssets, type ImageBank } from "./assets";
 import { InputController } from "./input";
 import { LEVELS, levelAt, levelById } from "./levels";
 import { createObjects, keyOf, type GameObject } from "./objects";
+import { buildTileArt, variantOf, type TileArt } from "./paint";
 import { Player } from "./player";
-import { TILE_SRC } from "./tiles";
-import { PUZZLES, PuzzleState, WordTracker, missingClues } from "./words";
+import { tileAt } from "./terrain";
+import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues } from "./words";
 
 export interface WordStatus {
   /** Index into PUZZLES. The answer text is withheld until it is solved. */
@@ -37,6 +37,14 @@ export interface QuestionPrompt {
   attempts: number;
   /** The last rejected answer, for the "not quite" message. */
   lastWrong: string | null;
+  /**
+   * One entry per letter: the character if it is known, or null for a blank.
+   * A letter is known if its tile has already been uncovered by a crossing word
+   * or if the player spent a hint on it. The rest of the answer is never sent.
+   */
+  pattern: (string | null)[];
+  hintsUsed: number;
+  hintsLeft: number;
 }
 
 export interface GameSnapshot {
@@ -49,6 +57,8 @@ export interface GameSnapshot {
   objectsRemaining: number;
   objectsTotal: number;
   solvedCount: number;
+  /** Hints spent across the whole run, shown in the HUD as a soft cost. */
+  hintsSpent: number;
   wordsFound: number;
   wordsTotal: number;
   words: WordStatus[];
@@ -61,6 +71,7 @@ export interface GameSnapshot {
 export class GameEngine {
   private ctx: CanvasRenderingContext2D | null = null;
   private images: ImageBank = {};
+  private art: TileArt | null = null;
   private objects = createObjects();
   private readonly objectsTotal = this.objects.size;
   private tracker = new WordTracker();
@@ -83,6 +94,9 @@ export class GameEngine {
   private pending: number | null = null;
   private attempts = 0;
   private lastWrong: string | null = null;
+  /** Puzzle index -> letters bought. Kept when walking away and coming back. */
+  private hints = new Map<number, number>();
+  private hintsSpent = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -122,9 +136,15 @@ export class GameEngine {
       return;
     }
 
+    // Letters are drawn as text into the tile art, so wait for webfonts to
+    // settle first or they bake in with a fallback face.
+    await document.fonts?.ready?.catch(() => undefined);
+
     // start() may have been awaited past a stop() -- React StrictMode mounts
     // twice in development, and a second loop here would double the speed.
     if (this.ctx === null) return;
+
+    this.art = buildTileArt();
 
     this.status = "ready";
     this.running = true;
@@ -173,6 +193,27 @@ export class GameEngine {
     return false;
   }
 
+  /**
+   * Buy one more letter of the open question.
+   *
+   * Available from the moment the question opens rather than being earned by
+   * failing: making a player guess wrong three times to unlock help punishes
+   * them for not knowing, which is the situation help is for. The cost is that
+   * every hint is counted in the HUD for the rest of the run.
+   *
+   * @returns false if none are left, or no question is open.
+   */
+  takeHint(): boolean {
+    if (this.pending === null) return false;
+    const puzzle = PUZZLES[this.pending];
+    const used = this.hints.get(this.pending) ?? 0;
+    if (used >= hintBudget(puzzle.text.length)) return false;
+    this.hints.set(this.pending, used + 1);
+    this.hintsSpent++;
+    this.dirty = true;
+    return true;
+  }
+
   /** Walk away without answering. The tiles stay locked. */
   dismissQuestion() {
     if (this.pending === null) return;
@@ -201,6 +242,8 @@ export class GameEngine {
     this.pending = null;
     this.attempts = 0;
     this.lastWrong = null;
+    this.hints.clear();
+    this.hintsSpent = 0;
     this.setPaused(false);
     this.input.clear();
     this.dirty = true;
@@ -296,11 +339,17 @@ export class GameEngine {
 
     // Draw order matches GamePanel.paintComponent: tiles, then objects, then
     // the player. Objects sit on top of the letters, which is what hides them.
+    const art = this.art;
+    if (!art) return;
+
     for (let row = startRow; row <= endRow; row++) {
       for (let col = startCol; col <= endCol; col++) {
-        const img = this.images[TILE_SRC[MAP[row][col]]];
+        const tile = tileAt(col, row);
+        const variant = variantOf(col, row);
+        const img =
+          tile.letter !== null ? art.letter(tile.letter, variant) : art.tile(tile.kind, variant);
         if (img) {
-          ctx.drawImage(img, col * TILE_SIZE - camX, row * TILE_SIZE - camY, TILE_SIZE, TILE_SIZE);
+          ctx.drawImage(img, col * TILE_SIZE - camX, row * TILE_SIZE - camY);
         }
       }
     }
@@ -309,17 +358,10 @@ export class GameEngine {
       for (let col = startCol; col <= endCol; col++) {
         const obj = this.objects.get(keyOf(col, row));
         if (!obj) continue;
-        const img = this.images[obj.kind === "gate" ? GATE_SRC : ACCESS_SRC];
-        if (!img) continue;
-        const x = obj.worldX - camX;
-        const y = obj.worldY - camY;
-        ctx.drawImage(img, x, y, TILE_SIZE, TILE_SIZE);
-        // Unlocked-but-not-yet-walked tiles get a warm tint, so after answering
-        // a question it is obvious which stretch just opened up.
-        if (this.puzzles.isUnlocked(col, row)) {
-          ctx.fillStyle = "rgba(242, 180, 92, 0.32)";
-          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-        }
+        // Unlocked-but-not-yet-walked gates use the open-ring slab, so after
+        // answering a question it is obvious which stretch just opened up.
+        const img = art.gate(this.puzzles.isUnlocked(col, row));
+        ctx.drawImage(img, obj.worldX - camX, obj.worldY - camY);
       }
     }
 
@@ -327,6 +369,26 @@ export class GameEngine {
     if (sprite) {
       ctx.drawImage(sprite, PLAYER_SCREEN_X, PLAYER_SCREEN_Y, TILE_SIZE, TILE_SIZE);
     }
+  }
+
+  /**
+   * Which letters of a word the player is entitled to see.
+   *
+   * Two sources. A tile whose gate is already gone is a letter painted on the
+   * map in front of them -- withholding it would be theatre, and surfacing it
+   * is what makes crossings pay off the way they do in a real crossword.
+   * Beyond those, hints fill in the leftmost blanks, one per hint.
+   */
+  private patternFor(puzzle: (typeof PUZZLES)[number], hintsUsed: number) {
+    let budget = hintsUsed;
+    return puzzle.cells.map(([col, row], i) => {
+      if (!this.objects.has(keyOf(col, row))) return puzzle.text[i];
+      if (budget > 0) {
+        budget--;
+        return puzzle.text[i];
+      }
+      return null;
+    });
   }
 
   private emit() {
@@ -353,6 +415,7 @@ export class GameEngine {
     });
 
     const pending = this.pending === null ? null : PUZZLES[this.pending];
+    const hintsUsed = this.pending === null ? 0 : this.hints.get(this.pending) ?? 0;
 
     this.onSnapshot({
       status: this.status,
@@ -364,6 +427,7 @@ export class GameEngine {
       objectsRemaining: this.objects.size,
       objectsTotal: this.objectsTotal,
       solvedCount: this.puzzles.solved.size,
+      hintsSpent: this.hintsSpent,
       wordsFound: words.filter((w) => w.found).length,
       wordsTotal: words.length,
       words,
@@ -376,6 +440,9 @@ export class GameEngine {
             level: pending.level,
             attempts: this.attempts,
             lastWrong: this.lastWrong,
+            pattern: this.patternFor(pending, hintsUsed),
+            hintsUsed,
+            hintsLeft: hintBudget(pending.text.length) - hintsUsed,
           }
         : null,
       revealSeq: this.revealSeq,
@@ -393,6 +460,7 @@ export const emptySnapshot = (): GameSnapshot => ({
   objectsRemaining: 0,
   objectsTotal: 0,
   solvedCount: 0,
+  hintsSpent: 0,
   wordsFound: 0,
   wordsTotal: PUZZLES.length,
   words: [],

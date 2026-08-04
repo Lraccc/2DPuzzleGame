@@ -4,28 +4,47 @@ Everything needed to rebuild this game from scratch without reading the original
 Java. It is a port of `../JAVAPuzzGame` (Java Swing, `Main.java` → `GamePanel`),
 which was itself titled "Crossword Adventure".
 
+Three things in this port have no counterpart in the Java and are called out
+where they appear: **tile collision**, the **question mechanic**, and the
+**painted tile art**.
+
 ---
 
 ## 1. What the game is
 
-**A crossword-reveal maze.** A 50×50 tile world has ~39 programming words baked
-into it as letter tiles (STRING, GATEWAY, RECURRENCE, INHERITANCE,
-ENCAPSULATION, CONSTRUCTOR…). **All 284 letter cells start hidden underneath
-"gate" objects** drawn on top of them. The player walks into a gate, the gate is
-deleted, and the letter beneath is revealed.
+**A crossword-reveal maze.** A 50×50 tile world has ~39 words baked into it as
+letter tiles. **All 284 letter cells start hidden underneath "gate" objects**
+drawn on top of them. Walking into a gate asks you a clue for the word beneath
+it; answer correctly and that word's tiles unlock, then walking each one clears
+it and reveals the letter.
 
 A further 19 gates sit on non-letter cells, linking the lettered runs into one
-continuous walkable route. (In the Java these are marked `//sumpay` — Cebuano
-for "connection".) 302 gates + 1 pickup = **303 objects**, and every letter cell
-is covered by exactly one of them.
+continuous route. (In the Java these are marked `//sumpay` — Cebuano for
+"connection".) 302 gates + 1 pickup = **303 objects**, and every letter cell is
+covered by exactly one of them.
 
-There are no enemies and no timer. The original had no win condition either —
-you simply uncovered the map. This port adds the question mechanic below, plus
-word tracking and a level warp.
+There are no enemies, no timer and no win condition — you uncover the map.
 
-### The question mechanic (this port only)
+### The corridor is the map
 
-Walking into a gate asks you what is written underneath it.
+**Only 306 of the 2500 tiles can be walked on**: the 303 gate/letter cells plus
+the three spawn tiles. Everything else — wall, rock, ash, grass, crystal, lava —
+blocks.
+
+This is deliberate and load-bearing. The corridor is one tile wide, so gates are
+the only way through it. If the surrounding ground were walkable the player
+could stroll around a locked word and never answer its question, and the entire
+question mechanic would be decorative. It also turns the map into a real maze:
+GATEWAY (row 8, cols 3–9) and GAMEENGINE (row 8, cols 12–21) are separated by
+wall at cols 10–11, so reaching GAMEENGINE means solving WIRELESS, then
+LANGUAGE, then AGENDA and coming at it from below.
+
+`npm run extract` and `npm run verify` both flood-fill the walkable region from
+each spawn and assert that all 303 gates and all 41 answerable words are
+reachable. **If you edit the terrain, that assertion is what stops you from
+walling off part of the puzzle.**
+
+### The question mechanic
 
 ```
 touch a gate:
@@ -37,14 +56,37 @@ walk the solved tiles            -> they clear one at a time, as before
 ```
 
 Solving and uncovering are deliberately **two separate steps**. Answering only
-unlocks; the tiles still disappear one per touch as the player physically walks
-them, which preserves the original game's feel of eating through the gates. The
-HUD tracks both counts separately.
+unlocks; the tiles still disappear one per touch as the player walks them, which
+preserves the original's feel of eating through the gates. The HUD tracks both.
 
 A tile is unlocked when **any** word covering it is solved. Crossing letters are
 shared on purpose: solving STRING opens the G at (3,8) that GATEWAY also runs
-through, exactly as a crossword grid behaves — but GATEWAY itself stays locked
-until it is answered in its own right.
+through, exactly as a crossword grid behaves — but GATEWAY stays locked until it
+is answered in its own right.
+
+### Hints
+
+The modal shows the answer as crossword blanks. A letter appears there from
+either of two sources:
+
+1. **Its tile is already uncovered on the map.** That letter is painted on the
+   ground in front of the player, so withholding it would be theatre — and
+   surfacing it is what makes crossings pay off. Free, and the main reason to
+   explore before answering. Walking STRING gives GATEWAY its `G` for nothing.
+2. **The player spent a hint**, which fills the leftmost remaining blank.
+
+`hintBudget(length)` is `max(1, floor(length / 3))` — SEAL 1, STRING 2,
+GAMEENGINE 3, ACCESSMODIFIER 4. Deliberately under half the word: a hint should
+narrow the field, not hand over the answer. `verify` asserts that bound holds
+for all 41.
+
+Hints are **available the moment the question opens**, not unlocked by failing.
+Gating help behind three wrong guesses punishes a player for not knowing, which
+is the situation help exists for. The cost is instead a visible `Hints used`
+counter in the HUD for the rest of the run. Budgets are per word and persist if
+the player walks away and returns; `reset()` clears them.
+
+The engine sends only `pattern` — the known letters and nulls — never the answer.
 
 **Not every gate is question-gated.** Of the 303:
 
@@ -53,40 +95,34 @@ until it is answered in its own right.
 | 269   | Covered by a curated word — locked until that word is answered |
 | 34    | Covered by no answerable word — free, clear on touch |
 
-Those 34 are what chain one word to the next: 19 belong to no word at all (the
-`//sumpay` connectors), and 15 belong only to accidental cross-reads. Without
-the free-connector rule they would be permanently impassable and the map would
-be cut into islands. `npm run verify` asserts the 269/34 split.
-
-Nothing forces an order. No terrain tile is solid, so the player can walk around
-any gate on open ground and approach any of the 41 questions directly — like
-choosing which clue to do first in a crossword.
+Those 34 are what chain one word to the next: 19 belong to no word at all, and
+15 belong only to accidental cross-reads. Without the free-connector rule they
+would be permanently impassable and the map would be cut into islands.
+`npm run verify` asserts the 269/34 split.
 
 ### What happened to the Java's access mechanic
 
 The original had one `Obj_EmptyTile` named `"Access"` at tile **(3, 3)** —
 directly below spawn, on the **S of STRING** — which granted 9999 charges, one
-spent per gate cleared. Questions replace it entirely: `Player` no longer has an
-`access` field. The object still exists and still uses `emptyTile.png`, so the
-starting tile looks distinct, but it behaves as an ordinary gate covering
-STRING's first letter. That makes the player's first step down open the first
-question.
+spent per gate cleared. Questions replace it entirely: `Player` has no `access`
+field. The object still exists so the starting tile is identifiable, but it
+behaves as an ordinary gate covering STRING's first letter, which makes the
+player's first step down open the first question.
 
 ### Levels
 
-The "three levels" are **three regions of one continuous map**. There are no
-walls between them; you can walk from one to the next. Level select is a
-teleport, nothing more.
+The three "levels" are three regions of one continuous map, distinguished by
+scenery. Level select is a teleport.
 
-| Level | Name             | Region              | Terrain tile ids | Objects | Spawn   |
-| ----- | ---------------- | ------------------- | ---------------- | ------- | ------- |
-| 1     | The Crystal Vault| cols 0–24, rows 0–25| 10–26            | 99      | (3, 2)  |
-| 2     | The Ember Wastes | cols 25–49, rows 0–25| 27–31           | 116     | (26, 9) |
-| 3     | The Overgrowth   | all cols, rows 26–49| 32–34            | 88      | (12, 30)|
+| Level | Name              | Region               | Scenery           | Objects | Spawn    |
+| ----- | ----------------- | -------------------- | ----------------- | ------- | -------- |
+| 1     | The Crystal Vault | cols 0–24, rows 0–25 | rock + crystal    | 99      | (3, 2)   |
+| 2     | The Ember Wastes  | cols 25–49, rows 0–25| ash + lava        | 116     | (26, 9)  |
+| 3     | The Overgrowth    | all cols, rows 26–49 | grass             | 88      | (12, 30) |
 
-Spawns for levels 2 and 3 are chosen by this port (the Java only ever spawns at
-(3, 2)). Warping needs no special handling — every region's words are answerable
-on arrival.
+Because the corridor components are per-region and do not touch, walking between
+regions is impossible — the warp buttons are the only way. Spawns for 2 and 3
+are chosen by this port; the Java only ever spawned at (3, 2).
 
 ---
 
@@ -102,10 +138,10 @@ Do not change these — they define the feel.
 | `SCREEN_COLS/ROWS` | 16 × 12                   |                                          |
 | `SCREEN_WIDTH/HEIGHT` | 768 × 576              | the canvas backing store                 |
 | `WORLD_COLS/ROWS`  | 50 × 50                   |                                          |
-| `WORLD_WIDTH/HEIGHT` | 2400 × 2400             |                                          |
 | `PLAYER_SPEED`     | 4                         | **pixels per tick**, not per second      |
 | `TICK_MS`          | 1000 / 60                 |                                          |
 | `HITBOX`           | `{x:8, y:16, w:32, h:32}` | offset from the player's world position  |
+| `CORNER_ASSIST`    | 24                        | half a tile; see §6                      |
 | `PLAYER_SCREEN_X/Y`| 360, 264                  | `SCREEN/2 - TILE_SIZE/2`                 |
 | `SPRITE_FRAME_TICKS` | 11                      | Java: `if (spriteCounter > 10)`          |
 
@@ -128,7 +164,7 @@ const frame = (now: number) => {
   raf = requestAnimationFrame(frame);
   acc += Math.min(now - last, 250); // clamp: a backgrounded tab must not replay minutes
   last = now;
-  while (acc >= TICK_MS) { if (!paused) update(); acc -= TICK_MS; }
+  while (acc >= TICK_MS) { if (!suspended) update(); acc -= TICK_MS; }
   render(ctx);
 };
 ```
@@ -137,94 +173,117 @@ Render every animation frame; update only on whole ticks.
 
 ---
 
-## 4. Rendering
+## 4. The map
+
+One file, one character per tile: `src/game/data/terrain.ts`.
+
+```
+.        floor -- walkable
+A-Z      a crossword letter -- walkable, drawn once uncovered
+#        stone wall
+,        cave rock      (region 1)
+^        scorched ash   (region 2)
+;        grass          (region 3)
+*        crystal
+~        lava
+```
+
+Only `.` and letters are walkable; `WALKABLE` in `terrain.ts` is the single
+source of truth and `isWalkable()` reports out-of-bounds as blocked, which is
+also what keeps the player inside the world.
+
+The grid is legible enough to edit by hand — you can read the crossword straight
+out of it:
+
+```
+"#,#GATEWAY##GAMEENGINE#,#^^A^^ALARMING^##^^^^^#~~~",
+```
+
+To carve a passage, change a scenery character to `.`; to wall one off, do the
+reverse. Every row must stay exactly 50 characters — `parseTerrain()` throws
+otherwise. **Re-run `npm run verify` after any edit**: it re-checks that the
+whole crossword is still reachable on foot.
+
+Adding a tile kind is three steps: a character in `TERRAIN_CHARS`, a decision
+about `WALKABLE`, and a painter in `paint.ts`.
+
+---
+
+## 5. Rendering
 
 Draw order is **tiles → objects → player**. Objects sit on top of the letter
 tiles; that layering *is* the game's central mechanic.
 
 - `<canvas width=768 height=576>`, and `ctx.imageSmoothingEnabled = false`.
 - CSS: `image-rendering: pixelated; width: 100%; max-width: 768px; aspect-ratio: 4/3`.
-- Source PNGs are **not uniform** (31×30 up to 162×159); every one is drawn
-  scaled to 48×48. Do not assume a sprite sheet — these are individual files.
-- Cull to the visible window. Only tiles in
-  `[floor(camX/48) … floor((camX+768)/48)]` × the same for rows need drawing;
-  the other ~2300 are off screen.
-- Anything outside the 50×50 map renders as black. This is correct and matches
-  the original — at spawn you see black to the north and west.
-- Unlocked-but-not-yet-walked gates get a warm translucent overlay drawn on top
-  of the gate sprite, so after answering a question it is obvious at a glance
-  which stretch of the maze just opened.
+- Cull to the visible window — only ~221 of 2500 tiles are on screen.
+- Anything outside the 50×50 map renders as black. This matches the original; at
+  spawn you see black to the north and west.
 
-### Tile id → asset
+### Tile art is painted, not loaded
 
-Ids 10–34 are terrain, **35–60 are the letters A–Z** (`35 + (charCode - 65)`).
+The Java shipped 51 mismatched tile PNGs (31×30 up to 162×159, all squashed to
+48×48). This port draws them in code instead — `src/game/paint.ts` renders every
+kind into a small offscreen canvas once at startup, four deterministic variants
+each, then blits them. Per-frame cost is the same as an image atlas.
 
-```
-10 hole          11 Ground1.3     12 sample        13 ground1       14 Ground1.1
-15 Ground1.4     16 Ground1.5     17 Ground1.6     18 empty         19 Ground1.7
-20 Ground1.8     21 Crystal       22 Ground1.9     23 Ground1.10    24 Ground1.11
-25 Ground1.12    26 Ground1.13    27 Ground1.14    28 Fire          29 Ground1.15
-30 Ground1.16    31 Ground1.17    32 Ground1.18    33 Grass         34 Ground1.19
-35..60 -> letters/A.png .. letters/Z.png
-```
+That buys one coherent palette and, more importantly, lets the walkable
+flagstone path be conspicuously brighter than every blocking tile — which
+matters a great deal now that everything else blocks.
 
-Assets live in `public/assets/{tiles,objects,warrior,letters}/` — 61 PNGs total,
-copied verbatim from `../JAVAPuzzGame/res/` (`BrownLetter/` → `letters/`).
-`objects/try.png` and `tiles/Ground1.2.png` exist in the Java project but are
-never referenced; they are not copied.
+Gates use two slabs: a closed ring when locked, an open ring plus a warm slab
+when unlocked. The shape carries the meaning as well as the colour, so the state
+is readable without relying on hue alone.
 
-**No terrain tile is solid.** Every `tile[n].collision = true` in the Java's
-`TileManager` is commented out, so only objects block the player. `SOLID_TILE_IDS`
-is deliberately an empty set — populating it is all that is needed to change
-that, but doing so changes how the game feels.
+`variantOf(col, row)` is a stable hash — variation must never be random per
+frame or the speckles shimmer.
 
-### Asset loading
-
-Java's `ImageIO.read` is synchronous, so the original builds its tile table
-inline in a constructor. In the browser every PNG is a request: **preload all 61
-into `HTMLImageElement`s and do not start the loop until they resolve**, or the
-first frames draw nothing. This is the biggest structural difference in the port.
+**The only images left are the eight warrior frames** in
+`public/assets/warrior/`. Preload them before starting the loop: Java's
+`ImageIO.read` is synchronous, the browser's is not. Letters are drawn as text,
+so `buildTileArt()` must run after `document.fonts.ready` or they bake in with a
+fallback face.
 
 ---
 
-## 5. Input
+## 6. Input and collision
 
 WASD in the original; this port adds arrow keys. Direction is resolved by a
 **fixed priority — up beats down beats left beats right** — so there are no
-diagonals, and holding W+D moves you up. Preserve that: it is load-bearing for
-how the maze plays.
+diagonals, and holding W+D moves you up.
 
 The player only moves, and the walk cycle only advances, while a key is held.
-The sprite frame flips between 1 and 2 every 11 ticks and resets to frame 1 when
-idle. Clear held keys on window `blur`, or a key held while focus is lost latches
-forever.
+The frame flips every 11 ticks. Clear held keys on window `blur`.
 
 **`InputController` must ignore key events originating in a text field.**
 Movement keys are `preventDefault`ed, so without that check the question modal's
-answer box silently drops every W, A, S, D and P the player types. The same
-check is why Escape inside the modal is handled by the modal itself.
+answer box silently drops every W, A, S, D and P the player types.
 
----
+### Collision
 
-## 6. Collision
+Both checks test a **proposed** hitbox — the current one offset one step in the
+facing direction — and neither moves the player. The player moves only if
+neither terrain nor a solid object blocks.
 
-Both checks test a **proposed** hitbox — the current hitbox offset one step in
-the facing direction — and neither moves the player. The player moves only if
-nothing blocked.
+Because objects are tile-aligned and exactly 48×48, both reduce to looking up
+the 1–4 cells the proposed box overlaps (`floor(x/48) … floor((x+w-1)/48)`),
+which is O(1). The Java scanned a 400-slot array every frame and returned `999`
+for "no hit". **Resolve at most one object per tick**, matching the original.
 
-```
-box = { x: worldX + 8, y: worldY + 16, w: 32, h: 32 }
-up: box.y -= speed    down: box.y += speed
-left: box.x -= speed  right: box.x += speed
-```
+### Cornering assist
 
-Because objects are tile-aligned and exactly 48×48, both checks reduce to
-looking up the 1–4 cells the proposed box overlaps
-(`floor(x/48) … floor((x+w-1)/48)`), which is O(1). The Java instead scans a
-400-slot array every frame and returns `999` for "no hit".
+The hitbox is 32px inside a 48px tile, so a perpendicular move only fits when
+the *other* axis is within 8px of a tile boundary — **5 of the 12 positions** the
+player can occupy at 4px per tick. In a one-tile corridor that means turning
+fails most of the time and feels broken.
 
-**Resolve at most one object per tick**, matching the original: `pickUpObject`
-is called once with a single index even when the hitbox straddles two tiles.
+`Player.assistCorner` fixes it: when a move is blocked by terrain alone, and the
+player is within `CORNER_ASSIST` of tile alignment, and the move *would* be legal
+once aligned, it eases them toward the grid by one step instead. `npm run verify`
+asserts all 12 offsets can turn.
+
+It deliberately does not fire when an **object** blocks — being stopped by a gate
+is the point.
 
 ### Four bugs in the Java, fixed here
 
@@ -235,10 +294,8 @@ is called once with a single index even when the hitbox straddles two tiles.
    wrong axis entirely.
 3. **No world-bounds check** — stepping off the 50×50 map indexed `mapTileNum`
    out of range, and since `GamePanel.run()` only catches `InterruptedException`
-   the exception killed the game thread outright. Here, leaving the world is
-   treated as a collision. Note the hitbox is inset from the sprite, so the
-   player legitimately travels a few pixels past the tile grid before stopping;
-   what must hold is that the *hitbox* never leaves the world.
+   the exception killed the game thread. `isWalkable` reports out-of-bounds as
+   blocked, which handles it.
 4. **`checkObject` returned the last intersecting index**, and `AssetSetter`
    writes 7 coordinates twice, so those squares needed two touches. Coordinates
    are deduped at generation time and the first hit is returned.
@@ -250,7 +307,7 @@ is called once with a single index even when the hitbox straddles two tiles.
 `AssetSetter.setObject()` is ~1200 lines of hand-written
 `gp.obj[i] = new Obj_Gate(); gp.obj[i].worldX = N * gp.tileSize; …`. Parse it;
 do not copy it by hand. `scripts/extract-data.mjs` does this and emits
-`src/game/data/{map,objects,words}.ts`.
+`src/game/data/{terrain,objects,words}.ts`.
 
 Run `npm run extract`. It asserts, and refuses to write anything if any fails:
 
@@ -263,24 +320,36 @@ gates after dedupe             302
 duplicate coords dropped         7   (7,12) (9,7) (17,10) (15,17) (37,11) (30,20) (27,41)
 letters left uncovered           0   <- the premise of the game
 objects per region        99/116/88
+walkable cells                 306   <- 303 corridor + 3 spawns
+gates reachable from spawn  99/116/88
 ```
 
-Words are found by scanning `MAP` for horizontal and vertical runs of ≥3 letter
-tiles. That yields 46 runs; 41 are flagged `curated`. The other 5 are accidental
+Words are found by scanning for horizontal and vertical runs of ≥3 letter tiles.
+That yields 46 runs; 41 are flagged `curated`. The other 5 are accidental
 cross-reads formed where two intended words intersect — GALA, ETHNIC, SPIKE,
 RANGE and REPTILES — and are excluded from the HUD. Two *curated* entries are
-typos baked into the original map art —
-**IDHERITANCE** and **ABTRACTION** — and are kept deliberately; the letters are
-what they are. Their clues describe the real terms and accept both spellings.
+typos baked into the original map art — **IDHERITANCE** and **ABTRACTION** —
+kept deliberately; the letters are what they are, and their clues accept both
+spellings.
 
-Clues themselves are **authored, not generated** — they live in
-`src/game/clues.ts`, keyed by a stable word id (`TEXT@DIRcol,row`) rather than
-an array index, so re-running the extractor cannot shuffle clues onto the wrong
-words. A word with no clue is unanswerable and walls off part of the map, so
-`missingClues()` is checked at engine startup and asserted by `npm run verify`.
+Clues are **authored, not generated** — `src/game/clues.ts`, keyed by a stable
+word id (`TEXT@DIRcol,row`) rather than an array index, so re-running the
+extractor cannot shuffle clues onto the wrong words. A word with no clue is
+unanswerable and walls off part of the map, so `missingClues()` is checked at
+engine startup and asserted by `npm run verify`.
+
+The clues are **general knowledge at a high-school level**. Note the *answers*
+are fixed by the map art — the letter tiles physically spell them — so a clue can
+be reworded freely but the word it points to cannot change without redrawing the
+crossword. Four (GAMEENGINE, ACCESSMODIFIER, SUBSTRING, CONST) are compounds or
+abbreviations and are clued as word puzzles rather than definitions.
 
 Answers are compared with case, spacing and punctuation stripped, so
 `game engine`, `GameEngine` and `GAMEENGINE` all satisfy GAMEENGINE.
+
+`ANSWER_KEY.md` is a generated spoiler reference — every clue with its answer,
+grid position and hint budget. Regenerate with `npm run answer-key` after
+editing `clues.ts`; never edit the key by hand.
 
 ---
 
@@ -289,11 +358,12 @@ Answers are compared with case, spacing and punctuation stripped, so
 ```
 src/game/          plain TypeScript, no React imports anywhere
   constants.ts     the table in §2
-  assets.ts        preloads 61 PNGs into an ImageBank
-  tiles.ts         TILE_SRC, letter helpers, SOLID_TILE_IDS (empty)
+  terrain.ts       TileKind, grid parsing, isWalkable -- the collision authority
+  paint.ts         all tile/letter/gate art, drawn into offscreen canvases
+  assets.ts        preloads the eight warrior PNGs
   objects.ts       Map<"col,row", GameObject>, built from data/objects.ts
-  collision.ts     checkTile / checkObject, with the §6 fixes
-  player.ts        movement and sprite cycle; delegates "may I clear this?"
+  collision.ts     terrain + object checks, with the §6 fixes
+  player.ts        movement, sprite cycle, cornering assist
   clues.ts         AUTHORED clue text, keyed by word id
   words.ts         WordTracker (uncovered cells) + PuzzleState (solved words)
   levels.ts        the three regions and their spawns
@@ -305,32 +375,30 @@ src/components/    React: GameCanvas (owns the engine), QuestionModal, Hud,
 src/app/           page.tsx renders <GameCanvas/>
 ```
 
-`Player` deliberately does not decide whether a gate may be cleared — it calls a
-`TouchHandler` and removes the object only if that returns true. The rule needs
-`PuzzleState`, which the engine owns. In the Java this decision lived in
-`Warrior.pickUpObject` alongside the access counter.
-
-While a question is open the simulation is **suspended** — the tick loop skips
-`player.update` but rendering continues, so the world stays visible behind the
-modal. `togglePause` is ignored in that state; Escape belongs to the modal.
-
-The snapshot **withholds unsolved answers**: `WordStatus.text` is null until the
-word is solved or found, and the prompt carries only the clue and a letter
-count. Answers are not sitting in the DOM for a curious player to read.
-
-**The engine is framework-free.** React owns no per-frame state. `GameEngine`
-pushes a `GameSnapshot` to a callback **only when something changes** (a word
-found, access changed, pause toggled) — never per frame, or React re-renders 60
-times a second.
+**The engine is framework-free.** React owns no per-frame state; `GameEngine`
+pushes a `GameSnapshot` to a callback **only when something changes** — never per
+frame, or React re-renders 60 times a second.
 
 `GameCanvas` constructs a fresh engine per mount and calls `engine.stop()` on
 cleanup. React StrictMode double-mounts in development, and two live rAF loops
 would run the game at double speed. `stop()` must cancel the rAF **and** detach
 the input listeners; `start()` must bail if it was stopped while awaiting assets.
 
+`Player` deliberately does not decide whether a gate may be cleared — it calls a
+`TouchHandler` and removes the object only if that returns true. The rule needs
+`PuzzleState`, which the engine owns.
+
+While a question is open the simulation is **suspended** — the tick loop skips
+`player.update` but rendering continues. `togglePause` is ignored in that state;
+Escape belongs to the modal.
+
+The snapshot **withholds unsolved answers**: `WordStatus.text` is null until the
+word is solved or found, and the prompt carries only the clue, a letter count
+and the partially-filled `pattern`.
+
 `GameSnapshot.revealSeq` is a monotonic counter that never resets, so the UI can
 distinguish consecutive finds even when the text repeats — EXECUTE and INTERFACE
-each appear twice in the map.
+each appear twice.
 
 ---
 
@@ -344,16 +412,19 @@ npm run lint
 npm run build       # static export to out/
 ```
 
-`scripts/verify-gameplay.ts` exercises the rules directly — the 269/34 gate
-split, every locked gate having a question, answer normalisation and the two
+`scripts/verify-gameplay.ts` exercises the rules directly — terrain walkability
+per kind, the 306-cell walkable count, spawns matching `levels.ts`, **every word
+reachable on foot**, the 269/34 gate split, answer normalisation and the two
 misspelled words, **solving not clearing tiles**, tiles clearing one per tick
 once walked, crossing letters unlocking while the crossing word stays locked,
-free connectors needing no answer, all four world edges stopping the player,
-both collision-bug fixes, and the 11-tick sprite cycle. It is the fastest way to
-know a change did not break the port.
+hint budgets and the free crossing-letter reveal, walls stopping the player, all
+12 sub-tile offsets cornering, both collision-bug fixes, and the 11-tick sprite
+cycle.
 
 Manual smoke test: hold `S` at spawn. You are stopped immediately and asked
-*"A sequence of characters treated as a single value."* Answer `string` — the
-modal closes, the HUD reads **Solved 1/41** but **Gates 0/303**, and the column
-below you turns warm. Hold `S` again and those six tiles clear one at a time,
-spelling `S T R I N G`. Keep walking east and GATEWAY asks its own question.
+*"A thin cord of twisted fibre, used for tying up parcels."* Answer `string` —
+the modal closes, the HUD reads **Solved 1/41** but **Gates 0/303**, and the
+column below you switches to the open-ring slab. Hold `S` again and those six
+tiles clear one at a time, spelling `S T R I N G` on bright flagstone. Keep
+walking east and GATEWAY asks its own question; past its Y you hit a wall,
+because GAMEENGINE has to be reached the long way round.

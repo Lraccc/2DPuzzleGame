@@ -9,7 +9,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "extract": "node scripts/extract-data.mjs",
-    "verify": "tsx scripts/verify-gameplay.ts"
+    "verify": "tsx scripts/verify-gameplay.ts",
+    "answer-key": "tsx scripts/answer-key.ts"
   },
   "dependencies": {
     "next": "16.3.0",
