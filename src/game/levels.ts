@@ -38,4 +38,10 @@ export function levelAt(col: number, row: number): 1 | 2 | 3 {
   return col >= 25 ? 2 : 1;
 }
 
+/** Which way the passage out of a stage runs, for the "way has opened" notice. */
+export const EXIT_DIRECTION: Record<number, string> = {
+  1: "east",
+  2: "south",
+};
+
 export const levelById = (id: number) => LEVELS.find((l) => l.id === id) ?? LEVELS[0];

@@ -73,3 +73,14 @@ export function tileAt(col: number, row: number): Tile {
 export function isWalkable(col: number, row: number): boolean {
   return WALKABLE.has(tileAt(col, row).kind);
 }
+
+/** Every walkable coordinate, for consumers that need to sweep the map. */
+export function walkableList(): [number, number][] {
+  const cells: [number, number][] = [];
+  for (let row = 0; row < WORLD_ROWS; row++) {
+    for (let col = 0; col < WORLD_COLS; col++) {
+      if (isWalkable(col, row)) cells.push([col, row]);
+    }
+  }
+  return cells;
+}

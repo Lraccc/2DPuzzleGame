@@ -15,16 +15,19 @@ Read **[AGENT_SPEC.md](AGENT_SPEC.md)** before changing anything under
 ids, the access mechanic, the fixed-timestep requirement, and the four Java
 collision bugs this port deliberately fixes.
 
-Three rules that are easy to break by accident:
+Four rules that are easy to break by accident:
 
 - `src/game/data/` is **generated** by `scripts/extract-data.mjs` from the
   sibling `../JAVAPuzzGame` project. `npm run extract` overwrites it, including
   any hand edits to the terrain grid.
 - `src/game/` must stay free of React imports. React owns no per-frame state —
   the engine pushes a snapshot only when something changes.
-- Only 306 of the 2500 tiles are walkable, and that is deliberate: the corridor
+- Only 320 of the 2500 tiles are walkable, and that is deliberate: the corridor
   is one tile wide so gates cannot be side-stepped. Widening it would make the
   question mechanic skippable.
+- The three regions are joined by carved passages sealed by stage doors. `onTouch`
+  must handle `kind === "door"` *before* the unlocked check, or the door's tile
+  reads as a free connector and the player walks straight through it.
 
 Run `npm run verify` after any change to the map or the game rules. It exercises
 movement, collision, cornering, gate clearing and word tracking headlessly in

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GameEngine, emptySnapshot, type GameSnapshot } from "@/game/engine";
 import type { Direction } from "@/game/constants";
 import Hud from "./Hud";
-import LevelSelect from "./LevelSelect";
+import StageCleared from "./StageCleared";
+import StageProgress from "./StageProgress";
 import QuestionModal from "./QuestionModal";
 import TouchControls from "./TouchControls";
 
@@ -14,9 +15,16 @@ export default function GameCanvas() {
   const [snapshot, setSnapshot] = useState<GameSnapshot>(emptySnapshot);
   const [dismissedSeq, setDismissedSeq] = useState(0);
 
+  const [dismissedNotice, setDismissedNotice] = useState(0);
+
   // Derived, not stored: the banner is visible whenever a word has been
   // uncovered that the timer below has not yet dismissed.
   const toast = snapshot.revealSeq > dismissedSeq ? snapshot.lastFound : null;
+  const notice = snapshot.noticeSeq > dismissedNotice ? snapshot.notice : null;
+  const clearedStage =
+    snapshot.stageCleared === null
+      ? null
+      : (snapshot.stages.find((s) => s.id === snapshot.stageCleared) ?? null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -41,6 +49,17 @@ export default function GameCanvas() {
     const timer = setTimeout(() => setDismissedSeq(revealSeq), 2200);
     return () => clearTimeout(timer);
   }, [toast, revealSeq]);
+
+  const noticeSeq = snapshot.noticeSeq;
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setDismissedNotice(noticeSeq), 3200);
+    return () => clearTimeout(timer);
+  }, [notice, noticeSeq]);
+
+  const handleAcknowledgeStage = useCallback(() => {
+    engineRef.current?.acknowledgeStage();
+  }, []);
 
   const handleTouch = useCallback((dir: Direction, pressed: boolean) => {
     engineRef.current?.input.setTouch(dir, pressed);
@@ -100,9 +119,25 @@ export default function GameCanvas() {
             </Overlay>
           )}
 
+          {status === "ready" && clearedStage && (
+            <StageCleared
+              stage={clearedStage}
+              score={snapshot.score}
+              bestStreak={snapshot.bestStreak}
+              isFinal={clearedStage.id === snapshot.stages.length}
+              onDismiss={handleAcknowledgeStage}
+            />
+          )}
+
           {toast && (
             <div className="absolute left-1/2 top-4 -translate-x-1/2 rounded-md bg-accent-dim px-3 py-1.5 text-sm font-semibold text-accent shadow-lg">
               {toast}
+            </div>
+          )}
+
+          {notice && (
+            <div className="absolute left-1/2 bottom-4 -translate-x-1/2 max-w-[90%] rounded-md border border-red-500/40 bg-background/95 px-3 py-1.5 text-center text-xs font-medium text-red-300 shadow-lg">
+              {notice}
             </div>
           )}
         </div>
@@ -112,7 +147,8 @@ export default function GameCanvas() {
         <TouchControls onPress={handleTouch} />
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <LevelSelect
+          <StageProgress
+            stages={snapshot.stages}
             current={snapshot.level}
             disabled={status !== "ready"}
             onWarp={(id) => engineRef.current?.warpTo(id)}
@@ -139,10 +175,12 @@ export default function GameCanvas() {
 
         <p className="mt-3 text-xs text-muted">
           <kbd className="font-mono">WASD</kbd> or arrow keys to move ·{" "}
+          <kbd className="font-mono">M</kbd> toggles the map ·{" "}
           <kbd className="font-mono">Esc</kbd> / <kbd className="font-mono">P</kbd> to
           pause. Walk into a gate to be asked what is written underneath it. Answer
           correctly and that word&rsquo;s tiles unlock — then walk through them to
-          reveal the letters.
+          reveal the letters. Solve every word in a region to open the sealed door
+          onward.
         </p>
       </div>
 

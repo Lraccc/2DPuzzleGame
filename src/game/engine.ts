@@ -14,7 +14,7 @@ import { LEVELS, levelAt, levelById } from "./levels";
 import { createObjects, keyOf, type GameObject } from "./objects";
 import { buildTileArt, variantOf, type TileArt } from "./paint";
 import { Player } from "./player";
-import { tileAt } from "./terrain";
+import { tileAt, walkableList } from "./terrain";
 import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues } from "./words";
 
 export interface WordStatus {
@@ -47,6 +47,16 @@ export interface QuestionPrompt {
   hintsLeft: number;
 }
 
+export interface StageStatus {
+  id: number;
+  name: string;
+  solved: number;
+  total: number;
+  /** True once every word in the stage before it is solved. */
+  unlocked: boolean;
+  complete: boolean;
+}
+
 export interface GameSnapshot {
   status: "loading" | "ready" | "error";
   progress: number;
@@ -54,6 +64,15 @@ export interface GameSnapshot {
   paused: boolean;
   level: 1 | 2 | 3;
   levelName: string;
+  stages: StageStatus[];
+  /** Set when a stage has just been finished; the UI shows a banner until dismissed. */
+  stageCleared: number | null;
+  /** Transient message, e.g. bumping a sealed door. */
+  notice: string | null;
+  noticeSeq: number;
+  score: number;
+  streak: number;
+  bestStreak: number;
   objectsRemaining: number;
   objectsTotal: number;
   solvedCount: number;
@@ -72,6 +91,8 @@ export class GameEngine {
   private ctx: CanvasRenderingContext2D | null = null;
   private images: ImageBank = {};
   private art: TileArt | null = null;
+  /** Every walkable tile, precomputed once for the minimap. */
+  private readonly walkableCells = walkableList();
   private objects = createObjects();
   private readonly objectsTotal = this.objects.size;
   private tracker = new WordTracker();
@@ -98,11 +119,21 @@ export class GameEngine {
   private hints = new Map<number, number>();
   private hintsSpent = 0;
 
+  private score = 0;
+  private streak = 0;
+  private bestStreak = 0;
+  private stageCleared: number | null = null;
+  private finished = false;
+  private notice: string | null = null;
+  private noticeSeq = 0;
+  private showMap = true;
+
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly onSnapshot: (s: GameSnapshot) => void,
   ) {
     this.input.onPause = () => this.togglePause();
+    this.input.onToggleMap = () => this.toggleMap();
   }
 
   async start() {
@@ -180,17 +211,78 @@ export class GameEngine {
    */
   answerQuestion(value: string): boolean {
     if (this.pending === null) return false;
-    if (this.puzzles.answer(this.pending, value)) {
-      this.pending = null;
-      this.attempts = 0;
-      this.lastWrong = null;
+    const index = this.pending;
+    if (!this.puzzles.answer(index, value)) {
+      this.attempts++;
+      this.lastWrong = value;
+      this.streak = 0;
       this.dirty = true;
-      return true;
+      return false;
     }
-    this.attempts++;
-    this.lastWrong = value;
+
+    // Clean solves are worth more, and a run of them compounds. Hints are
+    // charged for so they stay a real decision rather than a free reveal.
+    const hintsUsed = this.hints.get(index) ?? 0;
+    const clean = this.attempts === 0 && hintsUsed === 0;
+    if (clean) {
+      this.streak++;
+      this.bestStreak = Math.max(this.bestStreak, this.streak);
+    } else {
+      this.streak = 0;
+    }
+    this.score += Math.max(
+      10,
+      100 + (clean ? 50 + 25 * (this.streak - 1) : 0) - 20 * this.attempts - 40 * hintsUsed,
+    );
+
+    this.pending = null;
+    this.attempts = 0;
+    this.lastWrong = null;
+    this.checkStageCleared();
     this.dirty = true;
-    return false;
+    return true;
+  }
+
+  /** Every word in a stage solved? */
+  private isStageComplete(level: number) {
+    return PUZZLES.every((p, i) => p.level !== level || this.puzzles.isSolved(i));
+  }
+
+  /**
+   * Opens the door out of any stage the player has just finished.
+   *
+   * The door is removed the moment the last word falls rather than waiting for
+   * the player to walk back and push on it, so finishing a stage is the reward
+   * and the walk to the passage is not a second errand.
+   */
+  private checkStageCleared() {
+    for (const [key, obj] of this.objects) {
+      if (obj.kind !== "door" || !this.isStageComplete(obj.fromLevel!)) continue;
+      this.objects.delete(key);
+      this.stageCleared = obj.fromLevel!;
+      this.dirty = true;
+    }
+
+    // The last region has no door beyond it, so finishing the game would
+    // otherwise pass in complete silence.
+    const last = LEVELS[LEVELS.length - 1];
+    if (!this.finished && this.isStageComplete(last.id)) {
+      this.finished = true;
+      this.stageCleared = last.id;
+      this.dirty = true;
+    }
+  }
+
+  /** Dismiss the stage-cleared banner. */
+  acknowledgeStage() {
+    if (this.stageCleared === null) return;
+    this.stageCleared = null;
+    this.dirty = true;
+  }
+
+  toggleMap() {
+    this.showMap = !this.showMap;
+    this.dirty = true;
   }
 
   /**
@@ -224,13 +316,22 @@ export class GameEngine {
     this.dirty = true;
   }
 
-  /** The three levels are regions of one map, so warping is just a teleport. */
-  warpTo(levelId: number) {
+  /**
+   * Fast-travel back to a stage already opened.
+   *
+   * Refuses stages that are still sealed -- the map is walkable end to end now,
+   * so letting the button skip ahead would undo the progression the doors exist
+   * to create. It is a convenience for revisiting, not a shortcut.
+   */
+  warpTo(levelId: number): boolean {
+    const previous = LEVELS.find((l) => l.id === levelId - 1);
+    if (previous && !this.isStageComplete(previous.id)) return false;
     const level = levelById(levelId);
     this.player.placeAt(...level.spawn);
     this.dismissQuestion();
     this.input.clear();
     this.dirty = true;
+    return true;
   }
 
   reset() {
@@ -244,6 +345,12 @@ export class GameEngine {
     this.lastWrong = null;
     this.hints.clear();
     this.hintsSpent = 0;
+    this.score = 0;
+    this.streak = 0;
+    this.bestStreak = 0;
+    this.stageCleared = null;
+    this.finished = false;
+    this.notice = null;
     this.setPaused(false);
     this.input.clear();
     this.dirty = true;
@@ -252,6 +359,14 @@ export class GameEngine {
   private readonly onVisibilityChange = () => {
     if (document.hidden) this.setPaused(true);
   };
+
+  /** Fires once per distinct message, so bumping a door repeatedly is quiet. */
+  private setNotice(message: string) {
+    if (this.notice === message) return;
+    this.notice = message;
+    this.noticeSeq++;
+    this.dirty = true;
+  }
 
   private fail(message: string) {
     this.status = "error";
@@ -294,6 +409,22 @@ export class GameEngine {
    * feel of eating through the gates.
    */
   private readonly onTouch = (obj: GameObject): boolean => {
+    // Doors first. They stand on carved floor that belongs to no word, so the
+    // isUnlocked check below would wave them straight through.
+    if (obj.kind === "door") {
+      const from = obj.fromLevel!;
+      if (this.isStageComplete(from)) {
+        this.stageCleared = from;
+        this.dirty = true;
+        return true;
+      }
+      const stage = levelById(from);
+      const solved = PUZZLES.filter((p, i) => p.level === from && this.puzzles.isSolved(i)).length;
+      const total = PUZZLES.filter((p) => p.level === from).length;
+      this.setNotice(`Sealed — solve all of ${stage.name} to open it (${solved}/${total}).`);
+      return false;
+    }
+
     if (this.puzzles.isUnlocked(obj.col, obj.row)) {
       const completed = this.tracker.reveal(obj.col, obj.row);
       if (completed.length > 0) {
@@ -360,7 +491,8 @@ export class GameEngine {
         if (!obj) continue;
         // Unlocked-but-not-yet-walked gates use the open-ring slab, so after
         // answering a question it is obvious which stretch just opened up.
-        const img = art.gate(this.puzzles.isUnlocked(col, row));
+        const img =
+          obj.kind === "door" ? art.door() : art.gate(this.puzzles.isUnlocked(col, row));
         ctx.drawImage(img, obj.worldX - camX, obj.worldY - camY);
       }
     }
@@ -369,6 +501,52 @@ export class GameEngine {
     if (sprite) {
       ctx.drawImage(sprite, PLAYER_SCREEN_X, PLAYER_SCREEN_Y, TILE_SIZE, TILE_SIZE);
     }
+
+    if (this.showMap) this.renderMinimap(ctx);
+  }
+
+  /**
+   * Corner minimap.
+   *
+   * Drawn onto the game canvas rather than a React component: the player dot
+   * moves every tick, and pushing that through a snapshot would re-render React
+   * sixty times a second. The corridor is one tile wide and the viewport shows
+   * 16x12 of a 50x50 world, so without this you are navigating a maze through a
+   * letterbox.
+   */
+  private renderMinimap(ctx: CanvasRenderingContext2D) {
+    const dot = 3;
+    const pad = 8;
+    const size = WORLD_COLS * dot;
+    const x0 = SCREEN_WIDTH - size - pad;
+    const y0 = pad;
+
+    ctx.fillStyle = "rgba(11, 10, 16, 0.82)";
+    ctx.fillRect(x0 - 4, y0 - 4, size + 8, size + 8);
+    ctx.strokeStyle = "rgba(155, 147, 180, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 - 3.5, y0 - 3.5, size + 7, size + 7);
+
+    for (const [col, row] of this.walkableCells) {
+      const obj = this.objects.get(keyOf(col, row));
+      let colour: string;
+      if (!obj) {
+        colour = "#c9ac7c"; // cleared path
+      } else if (obj.kind === "door") {
+        colour = "#e0574f";
+      } else if (this.puzzles.isUnlocked(col, row)) {
+        colour = "#c1934a"; // answered, not yet walked
+      } else {
+        colour = "#4b4468"; // still sealed
+      }
+      ctx.fillStyle = colour;
+      ctx.fillRect(x0 + col * dot, y0 + row * dot, dot, dot);
+    }
+
+    const pc = Math.floor(this.player.worldX / TILE_SIZE);
+    const pr = Math.floor(this.player.worldY / TILE_SIZE);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x0 + pc * dot - 1, y0 + pr * dot - 1, dot + 2, dot + 2);
   }
 
   /**
@@ -428,6 +606,25 @@ export class GameEngine {
       objectsTotal: this.objectsTotal,
       solvedCount: this.puzzles.solved.size,
       hintsSpent: this.hintsSpent,
+      stages: LEVELS.map((lvl) => {
+        const inStage = PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === lvl.id);
+        const solved = inStage.filter((e) => this.puzzles.isSolved(e.i)).length;
+        const previous = LEVELS.find((l) => l.id === lvl.id - 1);
+        return {
+          id: lvl.id,
+          name: lvl.name,
+          solved,
+          total: inStage.length,
+          unlocked: !previous || this.isStageComplete(previous.id),
+          complete: solved === inStage.length,
+        };
+      }),
+      stageCleared: this.stageCleared,
+      notice: this.notice,
+      noticeSeq: this.noticeSeq,
+      score: this.score,
+      streak: this.streak,
+      bestStreak: this.bestStreak,
       wordsFound: words.filter((w) => w.found).length,
       wordsTotal: words.length,
       words,
@@ -461,6 +658,20 @@ export const emptySnapshot = (): GameSnapshot => ({
   objectsTotal: 0,
   solvedCount: 0,
   hintsSpent: 0,
+  stages: LEVELS.map((l) => ({
+    id: l.id,
+    name: l.name,
+    solved: 0,
+    total: PUZZLES.filter((p) => p.level === l.id).length,
+    unlocked: l.id === 1,
+    complete: false,
+  })),
+  stageCleared: null,
+  notice: null,
+  noticeSeq: 0,
+  score: 0,
+  streak: 0,
+  bestStreak: 0,
   wordsFound: 0,
   wordsTotal: PUZZLES.length,
   words: [],

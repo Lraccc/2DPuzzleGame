@@ -20,6 +20,7 @@ const KEY_MAP: Record<string, Direction> = {
 };
 
 const PAUSE_KEYS = new Set(["Escape", "KeyP"]);
+const MAP_KEY = "KeyM";
 
 /**
  * True while the user is typing into a field.
@@ -44,12 +45,18 @@ export class InputController {
   private readonly touch = new Set<Direction>();
 
   onPause?: () => void;
+  onToggleMap?: () => void;
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (isEditing(e.target)) return;
     if (PAUSE_KEYS.has(e.code)) {
       e.preventDefault();
       this.onPause?.();
+      return;
+    }
+    if (e.code === MAP_KEY) {
+      e.preventDefault();
+      if (!e.repeat) this.onToggleMap?.();
       return;
     }
     const dir = KEY_MAP[e.code];

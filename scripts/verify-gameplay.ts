@@ -22,6 +22,7 @@ import {
   wordId,
 } from "../src/game/words";
 import { GATES, ACCESS } from "../src/game/data/objects";
+import { DOORS } from "../src/game/data/links";
 import { WORDS } from "../src/game/data/words";
 import { LEVELS } from "../src/game/levels";
 import { isWalkable, tileAt } from "../src/game/terrain";
@@ -109,7 +110,7 @@ const puzzleNamed = (id: string) => PUZZLES.findIndex((p) => p.id === id);
 console.log("\nsetup");
 {
   const w = newWorld();
-  check("objects placed", w.objects.size, 303);
+  check("objects placed (303 gates + 2 stage doors)", w.objects.size, 305);
   check("answerable words", PUZZLES.length, 41);
   check("words with no clue", missingClues().length, 0);
   check("player starts at tile (3,2)", `${tileCol(w.player)},${tileRow(w.player)}`, "3,2");
@@ -259,7 +260,8 @@ console.log("\nterrain walkability");
   let walkable = 0;
   for (let row = 0; row < WORLD_ROWS; row++)
     for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
-  check("walkable cells in the whole map", walkable, 306);
+  // 303 corridor + 3 spawns + 14 tiles carved to join the regions.
+  check("walkable cells in the whole map", walkable, 320);
 
   assert("floor is walkable", isWalkable(26, 9) && tileAt(26, 9).kind === "floor");
   assert("letters are walkable", isWalkable(3, 8) && tileAt(3, 8).kind === "letter");
@@ -341,6 +343,120 @@ console.log("\ncornering assist");
     if (p.worldX > startX) turned++;
   }
   check("sub-tile offsets that can still turn east", turned, offsets.length);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nstage doors and progression");
+{
+  const objects = createObjects();
+  check("doors placed", [...objects.values()].filter((o) => o.kind === "door").length, 2);
+
+  const door12 = objects.get(keyOf(DOORS[0].col, DOORS[0].row));
+  assert("door 1->2 exists at its link tile", door12?.kind === "door");
+  check("it gates region 1", door12?.fromLevel, 1);
+  assert("its tile is walkable floor", isWalkable(DOORS[0].col, DOORS[0].row));
+
+  // The door stands on carved floor belonging to no word, so a naive
+  // "unlocked?" check would let the player walk straight through it.
+  const puzzles = new PuzzleState();
+  for (const d of DOORS) {
+    assert(
+      `door at ${d.col},${d.row} sits on a tile no word claims`,
+      puzzles.puzzleAt(d.col, d.row) === null && puzzles.isUnlocked(d.col, d.row),
+    );
+  }
+
+  // A sealed door must stop the player even with every gate around it gone.
+  const bare = new Map<string, GameObject>();
+  bare.set(keyOf(DOORS[0].col, DOORS[0].row), door12!);
+  const p = new Player(DOORS[0].col - 1, DOORS[0].row);
+  for (let i = 0; i < 80; i++) p.update(held("right"), bare, () => false);
+  check("sealed door blocks", tileCol(p), DOORS[0].col - 1);
+
+  // ...and lets them through once the engine consumes it.
+  const open = new Map<string, GameObject>();
+  const p2 = new Player(DOORS[0].col - 1, DOORS[0].row);
+  for (let i = 0; i < 80; i++) p2.update(held("right"), open, () => true);
+  assert("open passage lets the player through", tileCol(p2) > DOORS[0].col);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nfinishing a stage opens its door");
+{
+  // Mirrors GameEngine.isStageComplete / checkStageCleared.
+  const puzzles = new PuzzleState();
+  const objects = createObjects();
+  const complete = (level: number) =>
+    PUZZLES.every((p, i) => p.level !== level || puzzles.isSolved(i));
+  const openDoors = () => {
+    for (const [k, obj] of objects) {
+      if (obj.kind === "door" && complete(obj.fromLevel!)) objects.delete(k);
+    }
+  };
+
+  const region1 = PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === 1);
+  check("region 1 words", region1.length, 16);
+
+  // Solve all but one: the door must stay shut.
+  for (const { p, i } of region1.slice(0, -1)) puzzles.answer(i, p.text);
+  openDoors();
+  assert("15 of 16 solved leaves the door sealed", !complete(1));
+  assert("door still present", objects.has(keyOf(DOORS[0].col, DOORS[0].row)));
+  assert("the next stage's door is untouched too", objects.has(keyOf(DOORS[1].col, DOORS[1].row)));
+
+  // The last one opens it.
+  const last = region1[region1.length - 1];
+  puzzles.answer(last.i, last.p.text);
+  openDoors();
+  assert("all 16 solved completes the region", complete(1));
+  assert("door 1->2 has opened", !objects.has(keyOf(DOORS[0].col, DOORS[0].row)));
+  assert("door 2->3 is still sealed", objects.has(keyOf(DOORS[1].col, DOORS[1].row)));
+
+  // And region 2 opens the second door independently.
+  for (const { p, i } of PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === 2)) {
+    puzzles.answer(i, p.text);
+  }
+  openDoors();
+  assert("door 2->3 has opened", !objects.has(keyOf(DOORS[1].col, DOORS[1].row)));
+
+  // The final region has no door, so the engine announces it separately.
+  const region3 = PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === 3);
+  assert("region 3 has no door beyond it", !DOORS.some((d) => d.fromLevel === 3));
+  for (const { p, i } of region3) puzzles.answer(i, p.text);
+  assert("region 3 can be completed", complete(3));
+  check("every word solved", puzzles.solved.size, PUZZLES.length);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nthe three regions are one connected map");
+{
+  // Doors are objects, not terrain, so a terrain flood fill from the stage 1
+  // spawn must now reach every walkable tile in all three regions.
+  const start = keyOf(LEVELS[0].spawn[0], LEVELS[0].spawn[1]);
+  const stack = [start];
+  const reached = new Set(stack);
+  while (stack.length) {
+    const [col, row] = stack.pop()!.split(",").map(Number);
+    for (const [dc, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      const nb = keyOf(col + dc, row + dr);
+      if (isWalkable(col + dc, row + dr) && !reached.has(nb)) {
+        reached.add(nb);
+        stack.push(nb);
+      }
+    }
+  }
+  let walkable = 0;
+  for (let row = 0; row < WORLD_ROWS; row++)
+    for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
+  check("walkable tiles", walkable, 320);
+  check("reachable on foot from stage 1", reached.size, walkable);
+
+  for (const level of LEVELS) {
+    assert(
+      `stage ${level.id} spawn is reachable by walking`,
+      reached.has(keyOf(level.spawn[0], level.spawn[1])),
+    );
+  }
 }
 
 // --------------------------------------------------------------------------

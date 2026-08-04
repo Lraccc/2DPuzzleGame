@@ -38,6 +38,36 @@ const SPAWNS = [
 ];
 
 /**
+ * Passages carved between the three regions, which in the Java were three
+ * disconnected islands of corridor.
+ *
+ * Each is gated by a door object at `door` that only opens once every word in
+ * region `from` is solved, so the map is physically continuous but progression
+ * is still earned. Endpoints were chosen as the closest pair of existing
+ * walkable cells across each boundary: (21,9)->(26,9) is a gap of 4, and
+ * (30,22)->(31,32) a gap of 10.
+ */
+const LINKS = [
+  {
+    from: 1,
+    to: 2,
+    door: [22, 9],
+    cells: [
+      [22, 9], [23, 9], [24, 9], [25, 9],
+    ],
+  },
+  {
+    from: 2,
+    to: 3,
+    door: [30, 23],
+    cells: [
+      [30, 23], [30, 24], [30, 25], [30, 26], [30, 27],
+      [30, 28], [30, 29], [30, 30], [30, 31], [30, 32],
+    ],
+  },
+];
+
+/**
  * Original tile id -> scenery character. Only used for cells OUTSIDE the
  * walkable corridor, which is why nothing here is walkable.
  *
@@ -70,7 +100,8 @@ const EXPECT = {
   duplicates: 7,
   uncoveredLetters: 0,
   regionCounts: { 1: 99, 2: 116, 3: 88 },
-  walkableCells: 306, // 303 corridor + 3 spawns
+  walkableCells: 320, // 303 corridor + 3 spawns + 14 carved link tiles
+  doors: 2,
 };
 
 const problems = [];
@@ -170,7 +201,24 @@ for (const level of [1, 2, 3]) check(`level ${level} objects`, regionCounts[leve
 //    could stroll around a locked word and never answer its question.
 // --------------------------------------------------------------------------
 const walkable = new Set([...seen, ...SPAWNS.map(([c, r]) => key(c, r))]);
+for (const link of LINKS) for (const [c, r] of link.cells) walkable.add(key(c, r));
 check("walkable cells", walkable.size, EXPECT.walkableCells);
+check("stage doors", LINKS.length, EXPECT.doors);
+
+// A link that starts or ends nowhere would leave a stage stranded.
+const anchors = new Set([...seen, ...SPAWNS.map(([c, r]) => key(c, r))]);
+for (const link of LINKS) {
+  const touching = (cell) =>
+    [[0, 1], [0, -1], [1, 0], [-1, 0]].some(([dc, dr]) =>
+      anchors.has(key(cell[0] + dc, cell[1] + dr)),
+    );
+  const ends = [link.cells[0], link.cells[link.cells.length - 1]];
+  check(
+    `link ${link.from}->${link.to} joins the corridor at both ends`,
+    ends.filter(touching).length,
+    2,
+  );
+}
 
 const grid = [];
 for (let row = 0; row < WORLD_ROWS; row++) {
@@ -194,13 +242,15 @@ for (let row = 0; row < WORLD_ROWS; row++) {
   grid.push(line);
 }
 
-// Reachability: from each spawn, a flood fill across walkable cells must reach
-// every one of that region's gates. If it does not, part of the crossword is
-// unsolvable and the map is broken.
+// Reachability. With the links carved, the entire walkable set must now be ONE
+// component reachable from the level 1 spawn -- that is what makes the three
+// stages a single continuous map rather than three islands joined by a button.
+// (Doors are objects, not terrain, so they do not affect this fill; they gate
+// *when* the player may pass, not whether a route exists.)
 console.log("\nreachability");
-for (const [i, [sc, sr]] of SPAWNS.entries()) {
-  const level = i + 1;
-  const stack = [key(sc, sr)];
+{
+  const start = key(SPAWNS[0][0], SPAWNS[0][1]);
+  const stack = [start];
   const reached = new Set(stack);
   while (stack.length) {
     const [col, row] = stack.pop().split(",").map(Number);
@@ -212,12 +262,18 @@ for (const [i, [sc, sr]] of SPAWNS.entries()) {
       }
     }
   }
-  const target = [...seen].filter((c) => {
-    const [col, row] = c.split(",").map(Number);
-    return regionOf(col, row) === level;
-  });
-  const missed = target.filter((c) => !reached.has(c));
-  check(`level ${level}: gates reachable from spawn`, target.length - missed.length, target.length);
+  check("every walkable tile reachable from stage 1 spawn", reached.size, walkable.size);
+  for (const level of [1, 2, 3]) {
+    const target = [...seen].filter((c) => {
+      const [col, row] = c.split(",").map(Number);
+      return regionOf(col, row) === level;
+    });
+    check(
+      `level ${level}: gates reachable on foot`,
+      target.filter((c) => reached.has(c)).length,
+      target.length,
+    );
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -344,7 +400,32 @@ ${words
 `,
 );
 
+writeFileSync(
+  join(OUT, "links.ts"),
+  `${banner}
+/**
+ * The doors sealing each carved passage between regions. A door opens once
+ * every answerable word in \`fromLevel\` has been solved.
+ */
+export interface StageDoor {
+  col: number;
+  row: number;
+  fromLevel: number;
+  toLevel: number;
+}
+
+export const DOORS: readonly StageDoor[] = [
+${LINKS.map((l) => `  { col: ${l.door[0]}, row: ${l.door[1]}, fromLevel: ${l.from}, toLevel: ${l.to} },`).join("\n")}
+];
+
+/** Every tile carved to join the regions, door tiles included. */
+export const LINK_CELLS: readonly (readonly [number, number])[] = [
+${LINKS.flatMap((l) => l.cells).map(([c, r]) => `  [${c},${r}],`).join("\n")}
+];
+`,
+);
+
 // map.ts was the raw tile-id grid; terrain.ts replaces it.
 rmSync(join(OUT, "map.ts"), { force: true });
 
-console.log(`\nWrote terrain.ts, objects.ts, words.ts to src/game/data/\n`);
+console.log(`\nWrote terrain.ts, objects.ts, words.ts, links.ts to src/game/data/\n`);

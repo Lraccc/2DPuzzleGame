@@ -1,7 +1,8 @@
 import { TILE_SIZE } from "./constants";
 import { ACCESS, GATES } from "./data/objects";
+import { DOORS } from "./data/links";
 
-export type ObjectKind = "gate" | "access";
+export type ObjectKind = "gate" | "access" | "door";
 
 export interface GameObject {
   kind: ObjectKind;
@@ -9,8 +10,11 @@ export interface GameObject {
   row: number;
   worldX: number;
   worldY: number;
-  /** Both object types are solid in the Java (Obj_Gate and Obj_EmptyTile). */
+  /** Every object type blocks; what differs is the condition for clearing it. */
   solid: true;
+  /** Doors only: the stage that must be finished, and the one beyond. */
+  fromLevel?: number;
+  toLevel?: number;
 }
 
 export const keyOf = (col: number, row: number) => `${col},${row}`;
@@ -22,17 +26,18 @@ export const keyOf = (col: number, row: number) => `${col},${row}`;
  */
 export function createObjects(): Map<string, GameObject> {
   const objects = new Map<string, GameObject>();
-  const add = (kind: ObjectKind, col: number, row: number) => {
-    objects.set(keyOf(col, row), {
-      kind,
-      col,
-      row,
-      worldX: col * TILE_SIZE,
-      worldY: row * TILE_SIZE,
+  const add = (obj: Omit<GameObject, "worldX" | "worldY" | "solid">) => {
+    objects.set(keyOf(obj.col, obj.row), {
+      ...obj,
+      worldX: obj.col * TILE_SIZE,
+      worldY: obj.row * TILE_SIZE,
       solid: true,
     });
   };
-  for (const [col, row] of GATES) add("gate", col, row);
-  add("access", ACCESS[0], ACCESS[1]);
+  for (const [col, row] of GATES) add({ kind: "gate", col, row });
+  add({ kind: "access", col: ACCESS[0], row: ACCESS[1] });
+  for (const door of DOORS) {
+    add({ kind: "door", col: door.col, row: door.row, fromLevel: door.fromLevel, toLevel: door.toLevel });
+  }
   return objects;
 }

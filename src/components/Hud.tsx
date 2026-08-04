@@ -59,6 +59,20 @@ export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
         <div className="text-base font-semibold text-accent">{levelName}</div>
       </div>
 
+      <div className="rounded-md border border-accent-dim bg-accent-dim/15 px-3 py-2 mb-2">
+        <div className="flex items-baseline justify-between">
+          <span className="text-[11px] uppercase tracking-wider text-muted">Score</span>
+          {snapshot.streak > 1 && (
+            <span className="text-[11px] font-semibold text-accent">
+              {snapshot.streak}× streak
+            </span>
+          )}
+        </div>
+        <div className="text-lg font-semibold tabular-nums text-accent">
+          {snapshot.score.toLocaleString()}
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-2 mb-2">
         <Stat label="Solved" value={`${solvedCount}/${wordsTotal}`} />
         <Stat label="Uncovered" value={`${wordsFound}/${wordsTotal}`} />

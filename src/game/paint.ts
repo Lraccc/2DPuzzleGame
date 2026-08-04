@@ -68,6 +68,11 @@ const P = {
   gateOpen: "#8a6733",
   gateOpenTop: "#c1934a",
   gateOpenRune: "#ffdca3",
+
+  doorFrame: "#241722",
+  doorPanel: "#5c2b2b",
+  doorBar: "#8f4038",
+  doorLock: "#e0574f",
 };
 
 type Painter = (ctx: CanvasRenderingContext2D, size: number, seed: number) => void;
@@ -245,6 +250,7 @@ export interface TileArt {
   tile(kind: TileKind, variant: number): HTMLCanvasElement | null;
   letter(ch: string, variant: number): HTMLCanvasElement;
   gate(unlocked: boolean): HTMLCanvasElement;
+  door(): HTMLCanvasElement;
 }
 
 /** Builds every tile image once. Call after fonts are ready so letters render. */
@@ -304,9 +310,28 @@ export function buildTileArt(size = TILE_SIZE): TileArt {
     gates.set(String(unlocked), canvas);
   }
 
+  // The stage door. Barred and unmistakably different from a word gate -- it is
+  // the one obstacle no answer will open, only finishing the region will.
+  const [doorCanvas, dctx] = makeCanvas(size);
+  dctx.fillStyle = P.doorFrame;
+  dctx.fillRect(0, 0, size, size);
+  dctx.fillStyle = P.doorPanel;
+  dctx.fillRect(4, 4, size - 8, size - 8);
+  dctx.fillStyle = P.doorBar;
+  for (let i = 0; i < 3; i++) {
+    dctx.fillRect(8 + i * 12, 6, 5, size - 12);
+  }
+  dctx.fillStyle = P.doorLock;
+  dctx.fillRect(6, size / 2 - 4, size - 12, 8);
+  dctx.fillStyle = P.doorFrame;
+  dctx.beginPath();
+  dctx.arc(size / 2, size / 2, 5, 0, Math.PI * 2);
+  dctx.fill();
+
   return {
     tile: (kind, variant) => tiles.get(`${kind}:${variant}`) ?? null,
     letter: (ch, variant) => letters.get(`${ch}:${variant}`) ?? letters.get("A:0")!,
     gate: (unlocked) => gates.get(String(unlocked))!,
+    door: () => doorCanvas,
   };
 }

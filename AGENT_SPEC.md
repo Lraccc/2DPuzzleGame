@@ -23,13 +23,14 @@ continuous route. (In the Java these are marked `//sumpay` — Cebuano for
 "connection".) 302 gates + 1 pickup = **303 objects**, and every letter cell is
 covered by exactly one of them.
 
-There are no enemies, no timer and no win condition — you uncover the map.
+There are no enemies and no timer. Progress runs through three stages: finish
+every word of one and the sealed door onward opens.
 
 ### The corridor is the map
 
-**Only 306 of the 2500 tiles can be walked on**: the 303 gate/letter cells plus
-the three spawn tiles. Everything else — wall, rock, ash, grass, crystal, lava —
-blocks.
+**Only 320 of the 2500 tiles can be walked on**: the 303 gate/letter cells, the
+three spawn tiles, and 14 tiles carved to join the regions. Everything else —
+wall, rock, ash, grass, crystal, lava — blocks.
 
 This is deliberate and load-bearing. The corridor is one tile wide, so gates are
 the only way through it. If the surrounding ground were walkable the player
@@ -40,8 +41,8 @@ wall at cols 10–11, so reaching GAMEENGINE means solving WIRELESS, then
 LANGUAGE, then AGENDA and coming at it from below.
 
 `npm run extract` and `npm run verify` both flood-fill the walkable region from
-each spawn and assert that all 303 gates and all 41 answerable words are
-reachable. **If you edit the terrain, that assertion is what stops you from
+the stage 1 spawn and assert that every walkable tile, all 303 gates and all 41
+answerable words are reachable. **If you edit the terrain, that assertion is what stops you from
 walling off part of the puzzle.**
 
 ### The question mechanic
@@ -109,20 +110,59 @@ field. The object still exists so the starting tile is identifiable, but it
 behaves as an ordinary gate covering STRING's first letter, which makes the
 player's first step down open the first question.
 
-### Levels
+### Stages, and the doors between them
 
-The three "levels" are three regions of one continuous map, distinguished by
-scenery. Level select is a teleport.
+| Stage | Name              | Region               | Scenery           | Words | Spawn    |
+| ----- | ----------------- | -------------------- | ----------------- | ----- | -------- |
+| 1     | The Crystal Vault | cols 0–24, rows 0–25 | rock + crystal    | 16    | (3, 2)   |
+| 2     | The Ember Wastes  | cols 25–49, rows 0–25| ash + lava        | 14    | (26, 9)  |
+| 3     | The Overgrowth    | all cols, rows 26–49 | grass             | 11    | (12, 30) |
 
-| Level | Name              | Region               | Scenery           | Objects | Spawn    |
-| ----- | ----------------- | -------------------- | ----------------- | ------- | -------- |
-| 1     | The Crystal Vault | cols 0–24, rows 0–25 | rock + crystal    | 99      | (3, 2)   |
-| 2     | The Ember Wastes  | cols 25–49, rows 0–25| ash + lava        | 116     | (26, 9)  |
-| 3     | The Overgrowth    | all cols, rows 26–49 | grass             | 88      | (12, 30) |
+The Java left these as three disconnected islands of corridor. This port
+**carves passages between them**, defined by `LINKS` in the extract script:
 
-Because the corridor components are per-region and do not touch, walking between
-regions is impossible — the warp buttons are the only way. Spawns for 2 and 3
-are chosen by this port; the Java only ever spawned at (3, 2).
+| Link | Carved tiles | Door | Opens when |
+| ---- | ------------ | ---- | ---------- |
+| 1 → 2 | row 9, cols 22–25 | (22, 9) | all 16 words of stage 1 solved |
+| 2 → 3 | col 30, rows 23–32 | (30, 23) | all 14 words of stage 2 solved |
+
+Endpoints are the closest existing walkable pair across each boundary —
+(21,9)→(26,9) is a gap of 4, (30,22)→(31,32) a gap of 10. The whole walkable set
+is now **one component reachable on foot from the stage 1 spawn**, which the
+extract script and `verify` both assert.
+
+Doors are `GameObject`s with `kind: "door"`, not terrain, so they gate *when* the
+player may pass, never whether a route exists. **`onTouch` must test for doors
+before the `isUnlocked` check** — a door stands on carved floor that belongs to
+no word, so the free-connector rule would otherwise wave the player straight
+through.
+
+A door is removed the instant the last word of its region is solved, rather than
+waiting for the player to walk back and push on it — finishing a stage is the
+reward, and the walk to the passage should not be a second errand. Region 3 has
+no door beyond it, so completing it is announced separately via the `finished`
+flag; without that, finishing the game would pass in silence.
+
+The stage buttons are a progress readout, not a level select: a sealed stage
+cannot be warped into (`warpTo` returns false), so the buttons are a convenience
+for revisiting rather than a way to skip ahead.
+
+### Score and streak
+
+`100` per word, `+50` for a clean solve (no wrong guesses, no hints), `+25` per
+consecutive clean solve beyond the first, `-20` per wrong guess, `-40` per hint,
+floored at `10`. A wrong answer or a hinted solve resets the streak. This exists
+to give hints a real price and to make a run of confident answers feel like
+something; it has no effect on progression.
+
+### Minimap
+
+Drawn onto the **game canvas**, not as a React component — the player dot moves
+every tick and pushing that through a snapshot would re-render React 60 times a
+second. Toggled with `M`. The corridor is one tile wide and the viewport shows
+16×12 of a 50×50 world, so without it the player is navigating a maze through a
+letterbox. Cells are coloured by state: cleared path, answered-but-unwalked,
+still sealed, and doors in red.
 
 ---
 
@@ -307,7 +347,7 @@ is the point.
 `AssetSetter.setObject()` is ~1200 lines of hand-written
 `gp.obj[i] = new Obj_Gate(); gp.obj[i].worldX = N * gp.tileSize; …`. Parse it;
 do not copy it by hand. `scripts/extract-data.mjs` does this and emits
-`src/game/data/{terrain,objects,words}.ts`.
+`src/game/data/{terrain,objects,words,links}.ts`.
 
 Run `npm run extract`. It asserts, and refuses to write anything if any fails:
 
@@ -320,8 +360,10 @@ gates after dedupe             302
 duplicate coords dropped         7   (7,12) (9,7) (17,10) (15,17) (37,11) (30,20) (27,41)
 letters left uncovered           0   <- the premise of the game
 objects per region        99/116/88
-walkable cells                 306   <- 303 corridor + 3 spawns
-gates reachable from spawn  99/116/88
+walkable cells                 320   <- 303 corridor + 3 spawns + 14 link tiles
+stage doors                      2
+links join the corridor at both ends
+every walkable tile reachable from stage 1 spawn
 ```
 
 Words are found by scanning for horizontal and vertical runs of ≥3 letter tiles.
@@ -413,7 +455,7 @@ npm run build       # static export to out/
 ```
 
 `scripts/verify-gameplay.ts` exercises the rules directly — terrain walkability
-per kind, the 306-cell walkable count, spawns matching `levels.ts`, **every word
+per kind, the 320-cell walkable count, spawns matching `levels.ts`, **every word
 reachable on foot**, the 269/34 gate split, answer normalisation and the two
 misspelled words, **solving not clearing tiles**, tiles clearing one per tick
 once walked, crossing letters unlocking while the crossing word stays locked,
