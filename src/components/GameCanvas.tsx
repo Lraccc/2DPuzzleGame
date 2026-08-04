@@ -11,6 +11,7 @@ import TouchControls from "./TouchControls";
 
 export default function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot>(emptySnapshot);
   const [dismissedSeq, setDismissedSeq] = useState(0);
@@ -34,9 +35,24 @@ export default function GameCanvas() {
     // and two live rAF loops would run the game at double speed.
     const engine = new GameEngine(canvas, setSnapshot);
     engineRef.current = engine;
+
+    // Size the viewport before the first frame, then track the box. The engine
+    // rebuilds its buffer so the art is never scaled -- a wider window shows
+    // more of the map rather than a blown-up picture of the same corner.
+    const stage = stageRef.current;
+    const measure = () => {
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) engine.resize(rect.width, rect.height);
+    };
+    measure();
     void engine.start();
 
+    const observer = stage ? new ResizeObserver(measure) : null;
+    if (stage && observer) observer.observe(stage);
+
     return () => {
+      observer?.disconnect();
       engine.stop();
       engineRef.current = null;
     };
@@ -82,7 +98,9 @@ export default function GameCanvas() {
     <div className="flex flex-col lg:flex-row gap-4 items-start">
       <div className="w-full lg:flex-1 min-w-0">
         <div className="relative rounded-lg border border-border bg-surface p-2 overflow-hidden">
-          <canvas ref={canvasRef} className="game-canvas mx-auto" />
+          <div ref={stageRef} className="game-stage grid place-items-center">
+            <canvas ref={canvasRef} className="game-canvas" />
+          </div>
 
           {status === "loading" && (
             <Overlay>

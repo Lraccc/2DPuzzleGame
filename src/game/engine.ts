@@ -1,6 +1,9 @@
 import {
-  PLAYER_SCREEN_X,
-  PLAYER_SCREEN_Y,
+  MAX_PIXEL_RATIO,
+  MAX_VIEW_HEIGHT,
+  MAX_VIEW_WIDTH,
+  MIN_VIEW_HEIGHT,
+  MIN_VIEW_WIDTH,
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
   TICK_MS,
@@ -93,6 +96,13 @@ export class GameEngine {
   private art: TileArt | null = null;
   /** Every walkable tile, precomputed once for the minimap. */
   private readonly walkableCells = walkableList();
+
+  /** Viewport in world pixels; one world pixel is always one CSS pixel. */
+  private viewW = SCREEN_WIDTH;
+  private viewH = SCREEN_HEIGHT;
+  private pixelRatio = 1;
+  /** 1 whenever the box can hold the viewport; below 1 only on small screens. */
+  private displayScale = 1;
   private objects = createObjects();
   private readonly objectsTotal = this.objects.size;
   private tracker = new WordTracker();
@@ -136,16 +146,103 @@ export class GameEngine {
     this.input.onToggleMap = () => this.toggleMap();
   }
 
+  /**
+   * Fit the viewport to the space the page has given the canvas.
+   *
+   * The alternative -- a fixed 768x576 buffer stretched by CSS -- lands on
+   * fractional scale factors that visibly soften the art. Instead the buffer is
+   * resized so one world pixel stays one CSS pixel, and a bigger window simply
+   * shows more of the map.
+   *
+   * @returns true if the viewport actually changed size.
+   */
+  resize(cssWidth: number, cssHeight: number): boolean {
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    const ratio = Math.min(
+      typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+      MAX_PIXEL_RATIO,
+    );
+
+    // Width drives everything. On a phone the box is narrower than the smallest
+    // sensible viewport, so the canvas has to shrink to fit; anywhere with room
+    // the scale stays 1 and one world pixel is one CSS pixel.
+    const w = Math.round(clamp(cssWidth, MIN_VIEW_WIDTH, MAX_VIEW_WIDTH));
+    const scale = Math.min(1, cssWidth / w);
+
+    // Height then fills whatever is left *at that scale*, so a narrow screen
+    // shows more rows rather than leaving an empty band above and below.
+    const h = Math.round(clamp(cssHeight / scale, MIN_VIEW_HEIGHT, MAX_VIEW_HEIGHT));
+    if (
+      w === this.viewW &&
+      h === this.viewH &&
+      ratio === this.pixelRatio &&
+      Math.abs(scale - this.displayScale) < 0.001
+    ) {
+      return false;
+    }
+
+    this.viewW = w;
+    this.viewH = h;
+    this.pixelRatio = ratio;
+    this.displayScale = scale;
+    this.canvas.width = Math.round(w * ratio);
+    this.canvas.height = Math.round(h * ratio);
+    this.canvas.style.width = `${Math.round(w * scale)}px`;
+    this.canvas.style.height = `${Math.round(h * scale)}px`;
+    this.applyContextState();
+
+    // Tile art is rasterised at device resolution, so it has to be rebuilt when
+    // the ratio changes -- otherwise a HiDPI screen upscales 48px sources.
+    if (this.status === "ready") this.art = buildTileArt(TILE_SIZE * ratio);
+    this.dirty = true;
+    return true;
+  }
+
+  /** Re-applied after every resize: setting canvas.width resets the context. */
+  private applyContextState() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+    // Nearest-neighbour keeps the art crisp; smoothing would blur the tiles.
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  private get centerX() {
+    return Math.round(this.viewW / 2 - TILE_SIZE / 2);
+  }
+
+  private get centerY() {
+    return Math.round(this.viewH / 2 - TILE_SIZE / 2);
+  }
+
+  /**
+   * Camera top-left, clamped to the world.
+   *
+   * The Java pinned the player to the exact centre of the screen and simply let
+   * the area past the map edge render black. At its 16x12 viewport that was a
+   * thin border; at 30x16 it is a third of the screen, because the player spawns
+   * three tiles from the north-west corner. Clamping trades "player always
+   * centred" for "no void on screen", which is the better deal at any size the
+   * viewport can now reach.
+   */
+  private camera() {
+    const maxX = Math.max(0, WORLD_COLS * TILE_SIZE - this.viewW);
+    const maxY = Math.max(0, WORLD_ROWS * TILE_SIZE - this.viewH);
+    return {
+      camX: Math.min(Math.max(this.player.worldX - this.centerX, 0), maxX),
+      camY: Math.min(Math.max(this.player.worldY - this.centerY, 0), maxY),
+    };
+  }
+
   async start() {
-    this.canvas.width = SCREEN_WIDTH;
-    this.canvas.height = SCREEN_HEIGHT;
     this.ctx = this.canvas.getContext("2d");
     if (!this.ctx) {
       this.fail("Canvas 2D is unavailable in this browser.");
       return;
     }
-    // Nearest-neighbour keeps the 16px source art crisp when scaled 3x.
-    this.ctx.imageSmoothingEnabled = false;
+    this.canvas.width = Math.round(this.viewW * this.pixelRatio);
+    this.canvas.height = Math.round(this.viewH * this.pixelRatio);
+    this.applyContextState();
 
     const missing = missingClues();
     if (missing.length > 0) {
@@ -175,7 +272,7 @@ export class GameEngine {
     // twice in development, and a second loop here would double the speed.
     if (this.ctx === null) return;
 
-    this.art = buildTileArt();
+    this.art = buildTileArt(TILE_SIZE * this.pixelRatio);
 
     this.status = "ready";
     this.running = true;
@@ -454,19 +551,18 @@ export class GameEngine {
     if (!ctx) return;
 
     ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     if (this.status !== "ready") return;
 
-    const camX = this.player.worldX - PLAYER_SCREEN_X;
-    const camY = this.player.worldY - PLAYER_SCREEN_Y;
+    const { camX, camY } = this.camera();
 
     // Cull to the visible window, exactly what TileManager.draw does -- it is
     // what keeps 2500 tiles per frame cheap.
     const startCol = Math.max(0, Math.floor(camX / TILE_SIZE));
-    const endCol = Math.min(WORLD_COLS - 1, Math.floor((camX + SCREEN_WIDTH) / TILE_SIZE));
+    const endCol = Math.min(WORLD_COLS - 1, Math.floor((camX + this.viewW) / TILE_SIZE));
     const startRow = Math.max(0, Math.floor(camY / TILE_SIZE));
-    const endRow = Math.min(WORLD_ROWS - 1, Math.floor((camY + SCREEN_HEIGHT) / TILE_SIZE));
+    const endRow = Math.min(WORLD_ROWS - 1, Math.floor((camY + this.viewH) / TILE_SIZE));
 
     // Draw order matches GamePanel.paintComponent: tiles, then objects, then
     // the player. Objects sit on top of the letters, which is what hides them.
@@ -480,7 +576,7 @@ export class GameEngine {
         const img =
           tile.letter !== null ? art.letter(tile.letter, variant) : art.tile(tile.kind, variant);
         if (img) {
-          ctx.drawImage(img, col * TILE_SIZE - camX, row * TILE_SIZE - camY);
+          ctx.drawImage(img, col * TILE_SIZE - camX, row * TILE_SIZE - camY, TILE_SIZE, TILE_SIZE);
         }
       }
     }
@@ -493,13 +589,21 @@ export class GameEngine {
         // answering a question it is obvious which stretch just opened up.
         const img =
           obj.kind === "door" ? art.door() : art.gate(this.puzzles.isUnlocked(col, row));
-        ctx.drawImage(img, obj.worldX - camX, obj.worldY - camY);
+        ctx.drawImage(img, obj.worldX - camX, obj.worldY - camY, TILE_SIZE, TILE_SIZE);
       }
     }
 
+    // Drawn from world position, not the screen centre: with the camera clamped
+    // at the map edges the player is no longer always in the middle.
     const sprite = this.images[WARRIOR_SRC(this.player.direction, this.player.spriteNum)];
     if (sprite) {
-      ctx.drawImage(sprite, PLAYER_SCREEN_X, PLAYER_SCREEN_Y, TILE_SIZE, TILE_SIZE);
+      ctx.drawImage(
+        sprite,
+        this.player.worldX - camX,
+        this.player.worldY - camY,
+        TILE_SIZE,
+        TILE_SIZE,
+      );
     }
 
     if (this.showMap) this.renderMinimap(ctx);
@@ -518,7 +622,7 @@ export class GameEngine {
     const dot = 3;
     const pad = 8;
     const size = WORLD_COLS * dot;
-    const x0 = SCREEN_WIDTH - size - pad;
+    const x0 = this.viewW - size - pad;
     const y0 = pad;
 
     ctx.fillStyle = "rgba(11, 10, 16, 0.82)";

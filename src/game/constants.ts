@@ -6,10 +6,31 @@ export const ORIGINAL_TILE_SIZE = 16;
 export const SCALE = 3;
 export const TILE_SIZE = ORIGINAL_TILE_SIZE * SCALE; // 48
 
+/**
+ * The Java's fixed viewport, kept as the fallback size before the canvas has
+ * been measured.
+ */
 export const SCREEN_COLS = 16;
 export const SCREEN_ROWS = 12;
 export const SCREEN_WIDTH = TILE_SIZE * SCREEN_COLS; // 768
 export const SCREEN_HEIGHT = TILE_SIZE * SCREEN_ROWS; // 576
+
+/**
+ * How far the viewport may grow when there is room for it.
+ *
+ * The view maps one world pixel to one CSS pixel at every size, so the art is
+ * never scaled and never softens -- a bigger window simply shows more of the
+ * map. The bounds stop a very large monitor from revealing so much of the maze
+ * that navigating it stops being a puzzle, and a very small one from clipping
+ * the player out of frame.
+ */
+export const MIN_VIEW_WIDTH = TILE_SIZE * 11;
+export const MIN_VIEW_HEIGHT = TILE_SIZE * 8;
+export const MAX_VIEW_WIDTH = TILE_SIZE * 30;
+export const MAX_VIEW_HEIGHT = TILE_SIZE * 20;
+
+/** Above 2x the extra backing pixels cost more than they show. */
+export const MAX_PIXEL_RATIO = 2;
 
 export const WORLD_COLS = 50;
 export const WORLD_ROWS = 50;

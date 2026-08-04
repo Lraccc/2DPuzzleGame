@@ -159,9 +159,8 @@ something; it has no effect on progression.
 
 Drawn onto the **game canvas**, not as a React component — the player dot moves
 every tick and pushing that through a snapshot would re-render React 60 times a
-second. Toggled with `M`. The corridor is one tile wide and the viewport shows
-16×12 of a 50×50 world, so without it the player is navigating a maze through a
-letterbox. Cells are coloured by state: cleared path, answered-but-unwalked,
+second. Toggled with `M`. Anchored to the top-right of the viewport, so it
+follows the canvas as it resizes. Cells are coloured by state: cleared path, answered-but-unwalked,
 still sealed, and doors in red.
 
 ---
@@ -175,20 +174,32 @@ Do not change these — they define the feel.
 | `ORIGINAL_TILE_SIZE` | 16                      | source art size                          |
 | `SCALE`            | 3                         |                                          |
 | `TILE_SIZE`        | 48                        | `16 × 3`                                 |
-| `SCREEN_COLS/ROWS` | 16 × 12                   |                                          |
-| `SCREEN_WIDTH/HEIGHT` | 768 × 576              | the canvas backing store                 |
+| `SCREEN_COLS/ROWS` | 16 × 12                   | the Java's viewport; now only a fallback |
+| `SCREEN_WIDTH/HEIGHT` | 768 × 576              | fallback before the canvas is measured   |
+| `MIN/MAX_VIEW_WIDTH`  | 11 / 30 tiles          | how far the viewport may grow            |
+| `MIN/MAX_VIEW_HEIGHT` | 8 / 20 tiles           |                                          |
 | `WORLD_COLS/ROWS`  | 50 × 50                   |                                          |
 | `PLAYER_SPEED`     | 4                         | **pixels per tick**, not per second      |
 | `TICK_MS`          | 1000 / 60                 |                                          |
 | `HITBOX`           | `{x:8, y:16, w:32, h:32}` | offset from the player's world position  |
 | `CORNER_ASSIST`    | 24                        | half a tile; see §6                      |
-| `PLAYER_SCREEN_X/Y`| 360, 264                  | `SCREEN/2 - TILE_SIZE/2`                 |
 | `SPRITE_FRAME_TICKS` | 11                      | Java: `if (spriteCounter > 10)`          |
 
-**The camera never moves the player.** The warrior is drawn at
-(`PLAYER_SCREEN_X`, `PLAYER_SCREEN_Y`) every frame and the world scrolls beneath
-them. Screen position of anything = `world - camera`, where
-`camera = playerWorld - PLAYER_SCREEN`.
+**The world scrolls, the player mostly stays put.** Screen position of anything
+is `world - camera`, where the camera tries to centre the player and is then
+**clamped to the map**:
+
+```
+camX = clamp(playerWorld.x - viewW/2 + TILE/2, 0, WORLD_WIDTH  - viewW)
+camY = clamp(playerWorld.y - viewH/2 + TILE/2, 0, WORLD_HEIGHT - viewH)
+```
+
+The Java pinned the player to the exact screen centre and let everything past
+the map edge render black. At its fixed 16×12 viewport that was a thin border;
+at the sizes this port can now reach it is a third of the screen, because the
+player spawns three tiles from the north-west corner. Clamping trades "player
+always centred" for "no void on screen". Because of it the **player sprite must
+be drawn from its world position**, not from a fixed centre.
 
 ---
 
@@ -254,11 +265,41 @@ about `WALKABLE`, and a painter in `paint.ts`.
 Draw order is **tiles → objects → player**. Objects sit on top of the letter
 tiles; that layering *is* the game's central mechanic.
 
-- `<canvas width=768 height=576>`, and `ctx.imageSmoothingEnabled = false`.
-- CSS: `image-rendering: pixelated; width: 100%; max-width: 768px; aspect-ratio: 4/3`.
-- Cull to the visible window — only ~221 of 2500 tiles are on screen.
-- Anything outside the 50×50 map renders as black. This matches the original; at
-  spawn you see black to the north and west.
+- `ctx.imageSmoothingEnabled = false`, re-applied after every resize —
+  assigning `canvas.width` resets all context state, including the DPR
+  transform.
+- CSS sets `image-rendering: pixelated` and nothing else. **Do not give the
+  canvas a width or an aspect-ratio**; it would fight the engine and reintroduce
+  the fractional scaling the design exists to avoid.
+- Cull to the visible window — 200–500 of the 2500 tiles, depending on size.
+- With the camera clamped, off-map black is only visible if the viewport is ever
+  allowed to exceed the world (2400px); `MAX_VIEW_*` keeps it well under.
+
+### The viewport is responsive
+
+`resize(cssWidth, cssHeight)` rebuilds the backing buffer so that **one world
+pixel is one CSS pixel**. A bigger window shows more of the map rather than a
+blown-up picture of the same corner — which matters here, because the corridor
+is one tile wide and a fixed 16×12 letterbox made the maze hard to read.
+
+The order of operations matters:
+
+1. Width picks the viewport: `w = clamp(cssWidth, MIN_VIEW_WIDTH, MAX_VIEW_WIDTH)`.
+2. `scale = min(1, cssWidth / w)` — below 1 only when the box is narrower than
+   the smallest sensible viewport, i.e. on a phone.
+3. Height then fills what is left **at that scale**:
+   `h = clamp(cssHeight / scale, MIN_VIEW_HEIGHT, MAX_VIEW_HEIGHT)`.
+
+Step 3 is easy to get wrong. Clamping height against the raw `cssHeight` leaves a
+band of empty box above and below the canvas on any screen where `scale < 1`,
+which is exactly the wasted space this design set out to remove.
+
+The buffer is `w × ratio` device pixels with `ctx.setTransform(ratio, …)`, and
+tile art is rebuilt at `TILE_SIZE * ratio` so HiDPI screens rasterise natively
+instead of upscaling 48px sources. `ratio` is capped at 2.
+
+`GameCanvas` drives this from a `ResizeObserver` on `.game-stage`, whose height
+is the CSS budget left after the page chrome.
 
 ### Tile art is painted, not loaded
 

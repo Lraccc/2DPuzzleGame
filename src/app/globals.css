@@ -29,17 +29,27 @@ body {
 }
 
 /*
- * The source art is 16px scaled 3x. Nearest-neighbour is what keeps it crisp;
- * the browser's default smoothing turns it to mush at any non-integer scale.
+ * The canvas sizes itself: the engine measures this box and rebuilds its buffer
+ * so one world pixel is one CSS pixel, which is why there is no width or
+ * aspect-ratio here. Setting either would fight the engine and reintroduce the
+ * fractional scaling this design exists to avoid.
  */
 .game-canvas {
   image-rendering: pixelated;
   display: block;
-  width: 100%;
-  max-width: 768px;
-  aspect-ratio: 4 / 3;
+  margin-inline: auto;
   background: #000;
   touch-action: none;
+}
+
+/*
+ * The box the engine measures. Height is whatever is left after the page
+ * chrome, so the game grows into a tall window instead of leaving it empty.
+ */
+.game-stage {
+  width: 100%;
+  height: min(calc(100vh - 19rem), 960px);
+  min-height: 384px;
 }
 
 /* Stop a long-press on the d-pad from selecting text or opening a callout. */

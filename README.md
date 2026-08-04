@@ -29,6 +29,9 @@ Answers ignore case, spacing and punctuation, so `game engine` and `GAMEENGINE`
 both work. Try as often as you like, or "Walk away" and come back. Some
 connecting tiles need no answer at all.
 
+The view scales with the window: a wider browser shows more of the map at full
+sharpness rather than a magnified crop, so play it as large as you like.
+
 **Three stages, one map.** The regions are joined by carved passages, each
 sealed by a barred door. Solve *every* word in a region and its door opens,
 letting you walk on to the next — there is no skipping ahead. Press
