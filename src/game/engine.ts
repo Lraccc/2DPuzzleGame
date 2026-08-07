@@ -12,10 +12,18 @@ import {
   WORLD_ROWS,
 } from "./constants";
 import { WARRIOR_SRC, loadAssets, type ImageBank } from "./assets";
+import { AudioManager, storedMuted } from "./audio";
 import { InputController } from "./input";
-import { LEVELS, levelAt, levelById } from "./levels";
+import { LEVELS, PRINCESS_DECOR, PRINCESS_TILE, levelAt, levelById } from "./levels";
 import { createObjects, keyOf, type GameObject } from "./objects";
-import { buildTileArt, variantOf, type TileArt } from "./paint";
+import {
+  buildTileArt,
+  decorAt,
+  decorVariantOf,
+  variantOf,
+  type DecorKind,
+  type TileArt,
+} from "./paint";
 import { Player } from "./player";
 import { tileAt, walkableList } from "./terrain";
 import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues } from "./words";
@@ -81,6 +89,8 @@ export interface GameSnapshot {
   solvedCount: number;
   /** Hints spent across the whole run, shown in the HUD as a soft cost. */
   hintsSpent: number;
+  /** Music and effects off. Persisted, so it survives a reload. */
+  muted: boolean;
   wordsFound: number;
   wordsTotal: number;
   words: WordStatus[];
@@ -109,12 +119,15 @@ export class GameEngine {
   private puzzles = new PuzzleState();
   private player = new Player(...LEVELS[0].spawn);
   readonly input = new InputController();
+  private readonly audio = new AudioManager();
 
   private raf = 0;
   private accumulator = 0;
   private lastTime = 0;
   private running = false;
-  private paused = false;
+  /** Held still until begin(). The title screen is up and owns the first gesture. */
+  private paused = true;
+  private started = false;
   private status: GameSnapshot["status"] = "loading";
   private progress = 0;
   private error: string | null = null;
@@ -251,6 +264,8 @@ export class GameEngine {
     }
 
     this.input.attach();
+    // Only arms the gesture listeners; nothing is heard until the player acts.
+    this.audio.attach();
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.emit();
 
@@ -277,6 +292,7 @@ export class GameEngine {
     this.status = "ready";
     this.running = true;
     this.dirty = true;
+    this.audio.play();
     this.lastTime = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -286,11 +302,24 @@ export class GameEngine {
     this.ctx = null;
     cancelAnimationFrame(this.raf);
     this.input.detach();
+    this.audio.dispose();
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
   }
 
+  /**
+   * Leave the title screen and hand control to the player.
+   *
+   * Until this is called the simulation stays paused and Esc/P will not lift it,
+   * or the player would be walking an unseen map behind the intro.
+   */
+  begin() {
+    if (this.started) return;
+    this.started = true;
+    this.setPaused(false);
+  }
+
   togglePause() {
-    if (this.status !== "ready") return;
+    if (this.status !== "ready" || !this.started) return;
     if (this.pending !== null) return; // Esc belongs to the modal while it is open
     this.setPaused(!this.paused);
   }
@@ -313,6 +342,7 @@ export class GameEngine {
       this.attempts++;
       this.lastWrong = value;
       this.streak = 0;
+      this.audio.wrongAnswer();
       this.dirty = true;
       return false;
     }
@@ -379,6 +409,11 @@ export class GameEngine {
 
   toggleMap() {
     this.showMap = !this.showMap;
+    this.dirty = true;
+  }
+
+  toggleMute() {
+    this.audio.toggleMute();
     this.dirty = true;
   }
 
@@ -546,6 +581,15 @@ export class GameEngine {
     return false;
   };
 
+  /** Hand-placed scenery beats the hash; everywhere else the hash decides. */
+  private readonly placedDecor = new Map<string, DecorKind>(
+    PRINCESS_DECOR.map(([col, row, kind]) => [keyOf(col, row), kind as DecorKind]),
+  );
+
+  private decorFor(col: number, row: number): DecorKind | null {
+    return this.placedDecor.get(keyOf(col, row)) ?? decorAt(col, row);
+  }
+
   private render() {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -578,6 +622,21 @@ export class GameEngine {
         if (img) {
           ctx.drawImage(img, col * TILE_SIZE - camX, row * TILE_SIZE - camY, TILE_SIZE, TILE_SIZE);
         }
+
+        // Scenery on top of the grass. Restricted to blocking tiles so the
+        // corridor never picks up anything the player might read as an obstacle.
+        if (tile.kind === "grass") {
+          const kind = this.decorFor(col, row);
+          if (kind) {
+            ctx.drawImage(
+              art.decor(kind, decorVariantOf(col, row)),
+              col * TILE_SIZE - camX,
+              row * TILE_SIZE - camY,
+              TILE_SIZE,
+              TILE_SIZE,
+            );
+          }
+        }
       }
     }
 
@@ -591,6 +650,19 @@ export class GameEngine {
           obj.kind === "door" ? art.door() : art.gate(this.puzzles.isUnlocked(col, row));
         ctx.drawImage(img, obj.worldX - camX, obj.worldY - camY, TILE_SIZE, TILE_SIZE);
       }
+    }
+
+    // The princess, between the objects and the player so the warrior walks in
+    // front of her when he finally arrives.
+    const [pCol, pRow] = PRINCESS_TILE;
+    if (pCol >= startCol && pCol <= endCol && pRow >= startRow && pRow <= endRow) {
+      ctx.drawImage(
+        art.princess(this.finished),
+        pCol * TILE_SIZE - camX,
+        pRow * TILE_SIZE - camY,
+        TILE_SIZE,
+        TILE_SIZE,
+      );
     }
 
     // Drawn from world position, not the screen centre: with the camera clamped
@@ -647,6 +719,16 @@ export class GameEngine {
       ctx.fillRect(x0 + col * dot, y0 + row * dot, dot, dot);
     }
 
+    // The princess, so the map reads as a route to somewhere rather than a maze
+    // for its own sake.
+    ctx.fillStyle = "#d9538c";
+    ctx.fillRect(
+      x0 + PRINCESS_TILE[0] * dot - 1,
+      y0 + PRINCESS_TILE[1] * dot - 1,
+      dot + 2,
+      dot + 2,
+    );
+
     const pc = Math.floor(this.player.worldX / TILE_SIZE);
     const pr = Math.floor(this.player.worldY / TILE_SIZE);
     ctx.fillStyle = "#ffffff";
@@ -682,6 +764,11 @@ export class GameEngine {
       Math.min(Math.max(row, 0), WORLD_ROWS - 1),
     );
 
+    // emit() only runs when something actually changed, which makes it the right
+    // place to drive audio state -- both calls are no-ops if nothing moved.
+    this.audio.setLevel(level);
+    this.audio.setSuspended(this.paused || this.pending !== null);
+
     const words: WordStatus[] = PUZZLES.map((p, index) => {
       const solved = this.puzzles.isSolved(index);
       const found = this.tracker.isFound(p.wordIndex);
@@ -710,6 +797,7 @@ export class GameEngine {
       objectsTotal: this.objectsTotal,
       solvedCount: this.puzzles.solved.size,
       hintsSpent: this.hintsSpent,
+      muted: this.audio.isMuted,
       stages: LEVELS.map((lvl) => {
         const inStage = PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === lvl.id);
         const solved = inStage.filter((e) => this.puzzles.isSolved(e.i)).length;
@@ -762,6 +850,7 @@ export const emptySnapshot = (): GameSnapshot => ({
   objectsTotal: 0,
   solvedCount: 0,
   hintsSpent: 0,
+  muted: storedMuted(),
   stages: LEVELS.map((l) => ({
     id: l.id,
     name: l.name,

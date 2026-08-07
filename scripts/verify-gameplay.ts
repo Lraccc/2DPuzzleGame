@@ -260,8 +260,8 @@ console.log("\nterrain walkability");
   let walkable = 0;
   for (let row = 0; row < WORLD_ROWS; row++)
     for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
-  // 303 corridor + 3 spawns + 14 tiles carved to join the regions.
-  check("walkable cells in the whole map", walkable, 320);
+  // 303 corridor + 3 spawns + 14 joining the regions + 8 ringing the princess.
+  check("walkable cells in the whole map", walkable, 328);
 
   assert("floor is walkable", isWalkable(26, 9) && tileAt(26, 9).kind === "floor");
   assert("letters are walkable", isWalkable(3, 8) && tileAt(3, 8).kind === "letter");
@@ -448,7 +448,7 @@ console.log("\nthe three regions are one connected map");
   let walkable = 0;
   for (let row = 0; row < WORLD_ROWS; row++)
     for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
-  check("walkable tiles", walkable, 320);
+  check("walkable tiles", walkable, 328);
   check("reachable on foot from stage 1", reached.size, walkable);
 
   for (const level of LEVELS) {

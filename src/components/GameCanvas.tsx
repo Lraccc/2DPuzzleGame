@@ -7,6 +7,7 @@ import Hud from "./Hud";
 import StageCleared from "./StageCleared";
 import StageProgress from "./StageProgress";
 import QuestionModal from "./QuestionModal";
+import TitleScreen from "./TitleScreen";
 import TouchControls from "./TouchControls";
 
 export default function GameCanvas() {
@@ -14,6 +15,7 @@ export default function GameCanvas() {
   const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot>(emptySnapshot);
+  const [started, setStarted] = useState(false);
   const [dismissedSeq, setDismissedSeq] = useState(0);
 
   const [dismissedNotice, setDismissedNotice] = useState(0);
@@ -33,6 +35,8 @@ export default function GameCanvas() {
 
     // A fresh engine per mount. React StrictMode mounts twice in development,
     // and two live rAF loops would run the game at double speed.
+    // Constructed paused: it loads and renders the first frame behind the title
+    // screen, so Start drops the player straight into a live map.
     const engine = new GameEngine(canvas, setSnapshot);
     engineRef.current = engine;
 
@@ -75,6 +79,11 @@ export default function GameCanvas() {
 
   const handleAcknowledgeStage = useCallback(() => {
     engineRef.current?.acknowledgeStage();
+  }, []);
+
+  const handleStart = useCallback(() => {
+    setStarted(true);
+    engineRef.current?.begin();
   }, []);
 
   const handleTouch = useCallback((dir: Direction, pressed: boolean) => {
@@ -130,7 +139,7 @@ export default function GameCanvas() {
             />
           )}
 
-          {status === "ready" && paused && !snapshot.question && (
+          {started && status === "ready" && paused && !snapshot.question && (
             <Overlay>
               <p className="text-lg font-semibold mb-1">Paused</p>
               <p className="text-xs text-muted">Press Esc or P to resume</p>
@@ -158,6 +167,15 @@ export default function GameCanvas() {
               {notice}
             </div>
           )}
+
+          {/* Last, so it stacks over every other overlay. */}
+          {!started && status !== "error" && (
+            <TitleScreen
+              ready={status === "ready"}
+              progress={progress}
+              onStart={handleStart}
+            />
+          )}
         </div>
 
         {/* Directly under the canvas: on a phone anything below the controls
@@ -168,13 +186,22 @@ export default function GameCanvas() {
           <StageProgress
             stages={snapshot.stages}
             current={snapshot.level}
-            disabled={status !== "ready"}
+            disabled={status !== "ready" || !started}
             onWarp={(id) => engineRef.current?.warpTo(id)}
           />
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={status !== "ready"}
+              onClick={() => engineRef.current?.toggleMute()}
+              aria-pressed={snapshot.muted}
+              title={snapshot.muted ? "Turn sound on" : "Turn sound off"}
+              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted"
+            >
+              {snapshot.muted ? "🔇 Sound off" : "🔊 Sound on"}
+            </button>
+            <button
+              type="button"
+              disabled={status !== "ready" || !started}
               onClick={() => engineRef.current?.togglePause()}
               className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted disabled:opacity-40"
             >
@@ -182,7 +209,7 @@ export default function GameCanvas() {
             </button>
             <button
               type="button"
-              disabled={status !== "ready"}
+              disabled={status !== "ready" || !started}
               onClick={() => engineRef.current?.reset()}
               className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted disabled:opacity-40"
             >

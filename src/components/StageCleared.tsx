@@ -28,14 +28,14 @@ export default function StageCleared({
     >
       <div className="w-full max-w-sm rounded-lg border border-accent-dim bg-surface p-5 text-center shadow-2xl">
         <div className="text-[11px] uppercase tracking-wider text-muted mb-1">
-          Region {stage.id} complete
+          {isFinal ? "The princess is free" : `Region ${stage.id} complete`}
         </div>
         <h2 id="stage-cleared-title" className="text-lg font-semibold text-accent mb-2">
           {stage.name}
         </h2>
         <p className="text-sm text-muted mb-4">
           {isFinal
-            ? `All ${stage.total} words uncovered. That is the whole map — nothing left sealed.`
+            ? `All ${stage.total} words solved, and nothing on the map is left sealed. The vines fall away — she is waiting at the end of the last corridor.`
             : `All ${stage.total} words solved. The way ${direction} has opened.`}
         </p>
 
@@ -56,7 +56,7 @@ export default function StageCleared({
           onClick={onDismiss}
           className="w-full rounded-md bg-accent px-3 py-2 text-sm font-semibold text-background"
         >
-          {isFinal ? "Finish" : "Continue"}
+          {isFinal ? "Go to her" : "Continue"}
         </button>
       </div>
     </div>

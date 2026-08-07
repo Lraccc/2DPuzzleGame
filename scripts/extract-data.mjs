@@ -68,6 +68,25 @@ const LINKS = [
 ];
 
 /**
+ * The clearing at the end of the road, where the princess stands.
+ *
+ * ABTRACTION is the last word of The Overgrowth and its final letter sits at
+ * (36,45); this carves the eight cells ringing (38,45) so the warrior can walk
+ * off the end of that word and stand with her. Her own tile is deliberately
+ * left as scenery -- she is drawn there, and leaving it unwalkable is what stops
+ * the player from standing inside her.
+ *
+ * This does not weaken the one-tile-corridor rule. The grove is a terminal
+ * dead-end hanging off the very last letter of the region, so there is nothing
+ * behind it to reach and no gate it lets anyone walk around.
+ */
+const GROVE = [
+  [37, 44], [38, 44], [39, 44],
+  [37, 45], /* princess */ [39, 45],
+  [37, 46], [38, 46], [39, 46],
+];
+
+/**
  * Original tile id -> scenery character. Only used for cells OUTSIDE the
  * walkable corridor, which is why nothing here is walkable.
  *
@@ -100,7 +119,8 @@ const EXPECT = {
   duplicates: 7,
   uncoveredLetters: 0,
   regionCounts: { 1: 99, 2: 116, 3: 88 },
-  walkableCells: 320, // 303 corridor + 3 spawns + 14 carved link tiles
+  // 303 corridor + 3 spawns + 14 carved link tiles + 8 princess grove
+  walkableCells: 328,
   doors: 2,
 };
 
@@ -202,6 +222,7 @@ for (const level of [1, 2, 3]) check(`level ${level} objects`, regionCounts[leve
 // --------------------------------------------------------------------------
 const walkable = new Set([...seen, ...SPAWNS.map(([c, r]) => key(c, r))]);
 for (const link of LINKS) for (const [c, r] of link.cells) walkable.add(key(c, r));
+for (const [c, r] of GROVE) walkable.add(key(c, r));
 check("walkable cells", walkable.size, EXPECT.walkableCells);
 check("stage doors", LINKS.length, EXPECT.doors);
 

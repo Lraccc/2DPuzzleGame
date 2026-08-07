@@ -73,6 +73,30 @@ const P = {
   doorPanel: "#5c2b2b",
   doorBar: "#8f4038",
   doorLock: "#e0574f",
+
+  trunk: "#4a3524",
+  trunkDark: "#33231a",
+  canopy: "#357a3f",
+  canopyDark: "#204b28",
+  canopyLight: "#4f9b56",
+  fern: "#3d8a4a",
+  stone: "#6b6b74",
+  stoneDark: "#4a4a52",
+  petalWhite: "#efeddc",
+  petalGold: "#e8bf52",
+  petalPink: "#e88bb4",
+  petalRose: "#ff9ec4",
+
+  gown: "#d9538c",
+  gownDark: "#a33267",
+  gownTrim: "#ffd9e8",
+  hair: "#f2c14e",
+  hairDark: "#c8912c",
+  skin: "#f5cba8",
+  crown: "#ffd76b",
+  vine: "#2f5f38",
+  vineDark: "#1d3f26",
+  halo: "#ffe9a8",
 };
 
 type Painter = (ctx: CanvasRenderingContext2D, size: number, seed: number) => void;
@@ -245,13 +269,242 @@ function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D]
   return [canvas, ctx];
 }
 
+/**
+ * Scenery drawn on top of a blocking tile.
+ *
+ * The Overgrowth is 24 rows of grass with a one-tile corridor threaded through
+ * it, and flat green reads as unfinished rather than open. These break it up.
+ * They are decoration only -- decor never lands on a walkable tile, so nothing
+ * here can be mistaken for something you are meant to path around.
+ */
+export type DecorKind = "tree" | "bush" | "fern" | "flower" | "stone" | "log" | "bloom";
+
+const DECOR_VARIANTS = 2;
+
+/**
+ * Which decoration belongs on a tile, if any.
+ *
+ * A stable hash for the same reason variantOf is one: rolling this per frame
+ * would make the whole forest crawl. Weighted so the ground cover is mostly
+ * small -- a field of evenly spaced trees looks placed rather than grown.
+ */
+export function decorAt(col: number, row: number): DecorKind | null {
+  const h = ((col * 2654435761) ^ (row * 40503 + 17)) >>> 0;
+  const bucket = h % 100;
+  if (bucket < 12) return "tree";
+  if (bucket < 20) return "bush";
+  if (bucket < 28) return "fern";
+  if (bucket < 34) return "flower";
+  if (bucket < 38) return "stone";
+  if (bucket < 40) return "log";
+  return null;
+}
+
+export const decorVariantOf = (col: number, row: number) =>
+  (((col * 374761393) ^ (row * 668265263)) >>> 0) % DECOR_VARIANTS;
+
+/** Decor is drawn over the tile, so these paint onto a transparent canvas. */
+const DECOR_PAINTERS: Record<DecorKind, Painter> = {
+  tree: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    const lean = rand() > 0.5 ? 1 : -1;
+    ctx.fillStyle = P.trunkDark;
+    ctx.fillRect(7 * u, 8 * u, 2.4 * u, 8 * u);
+    ctx.fillStyle = P.trunk;
+    ctx.fillRect(7 * u, 8 * u, 1.2 * u, 8 * u);
+    // Three overlapping blobs read as a canopy at this size; a circle does not.
+    const blob = (cx: number, cy: number, r: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx * u, cy * u, r * u, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    blob(8, 6, 4.6, P.canopyDark);
+    blob(8 + lean, 5, 3.6, P.canopy);
+    blob(7 + lean, 4, 2.2, P.canopyLight);
+  },
+  bush: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    ctx.fillStyle = P.canopyDark;
+    for (let i = 0; i < 4; i++) {
+      const x = 3 + rand() * 9;
+      const y = 8 + rand() * 4;
+      ctx.beginPath();
+      ctx.arc(x * u, y * u, (2 + rand() * 1.4) * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = P.canopy;
+    ctx.beginPath();
+    ctx.arc(7 * u, 9.5 * u, 2.4 * u, 0, Math.PI * 2);
+    ctx.fill();
+  },
+  fern: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    ctx.strokeStyle = P.fern;
+    ctx.lineWidth = Math.max(1, 1.4 * u);
+    ctx.lineCap = "round";
+    for (let i = 0; i < 5; i++) {
+      const x = (3 + rand() * 10) * u;
+      const y = (13 + rand() * 2) * u;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + (rand() - 0.5) * 5 * u, y - 4 * u, x + (rand() - 0.5) * 8 * u, y - 7 * u);
+      ctx.stroke();
+    }
+  },
+  flower: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    for (let i = 0; i < 4; i++) {
+      const x = (3 + rand() * 10) * u;
+      const y = (12 + rand() * 3) * u;
+      ctx.strokeStyle = P.fern;
+      ctx.lineWidth = Math.max(1, u);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - 3 * u);
+      ctx.stroke();
+      ctx.fillStyle = rand() > 0.5 ? P.petalWhite : P.petalGold;
+      ctx.beginPath();
+      ctx.arc(x, y - 3.8 * u, 1.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  },
+  stone: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    for (let i = 0; i < 3; i++) {
+      const x = (3 + rand() * 9) * u;
+      const y = (9 + rand() * 4) * u;
+      const r = (1.4 + rand() * 1.6) * u;
+      ctx.fillStyle = P.stoneDark;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = P.stone;
+      ctx.beginPath();
+      ctx.arc(x - r * 0.25, y - r * 0.3, r * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  },
+  log: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    const y = (10 + rand() * 3) * u;
+    ctx.fillStyle = P.trunkDark;
+    ctx.fillRect(2 * u, y, 12 * u, 3.2 * u);
+    ctx.fillStyle = P.trunk;
+    ctx.fillRect(2 * u, y, 12 * u, 1.6 * u);
+    ctx.fillStyle = P.trunkDark;
+    ctx.beginPath();
+    ctx.arc(13 * u, y + 1.6 * u, 1.6 * u, 0, Math.PI * 2);
+    ctx.fill();
+  },
+  // Only used around the princess, which is why it is the one bright thing out
+  // there -- it marks the grove as tended rather than overgrown.
+  bloom: (ctx, size, seed) => {
+    const u = size / 16;
+    const rand = rng(seed);
+    for (let i = 0; i < 5; i++) {
+      const x = (2.5 + rand() * 11) * u;
+      const y = (11 + rand() * 4) * u;
+      ctx.strokeStyle = P.fern;
+      ctx.lineWidth = Math.max(1, u);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - 4 * u);
+      ctx.stroke();
+      const petal = rand() > 0.4 ? P.petalRose : P.petalPink;
+      for (let k = 0; k < 4; k++) {
+        ctx.fillStyle = petal;
+        ctx.beginPath();
+        ctx.arc(
+          x + Math.cos((k * Math.PI) / 2) * 1.3 * u,
+          y - 4.6 * u + Math.sin((k * Math.PI) / 2) * 1.3 * u,
+          1.05 * u,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      ctx.fillStyle = P.petalGold;
+      ctx.beginPath();
+      ctx.arc(x, y - 4.6 * u, 0.9 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  },
+};
+
 export interface TileArt {
   /** Terrain, by kind and variant. Letters use the `letter` lookup instead. */
   tile(kind: TileKind, variant: number): HTMLCanvasElement | null;
   letter(ch: string, variant: number): HTMLCanvasElement;
   gate(unlocked: boolean): HTMLCanvasElement;
   door(): HTMLCanvasElement;
+  /** The goal at the end of The Overgrowth. Bound by vines until rescued. */
+  princess(rescued: boolean): HTMLCanvasElement;
+  decor(kind: DecorKind, variant: number): HTMLCanvasElement;
 }
+
+/**
+ * The princess, drawn a tile tall at the end of the last region.
+ *
+ * She is render-only decoration, never a GameObject -- adding one would change
+ * the 303-object and 320-walkable-cell counts that extract and verify both
+ * assert, and she is a destination rather than an obstacle.
+ */
+const paintPrincess = (ctx: CanvasRenderingContext2D, size: number, rescued: boolean) => {
+  const u = size / 16; // the art is laid out on the original 16px grid
+  const px = (x: number, y: number, w: number, h: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x * u), Math.round(y * u), Math.ceil(w * u), Math.ceil(h * u));
+  };
+
+  // A warm halo once she is free, so the change is visible from a tile away.
+  if (rescued) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, "rgba(255,233,168,0.55)");
+    g.addColorStop(1, "rgba(255,233,168,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Gown: a trapezoid built from stacked rows, widening toward the hem.
+  for (let i = 0; i < 6; i++) {
+    const w = 4 + i;
+    px(8 - w / 2, 9 + i, w, 1, i % 2 === 0 ? P.gown : P.gownDark);
+  }
+  px(4, 14, 8, 1, P.gownTrim);
+  px(6, 7, 4, 3, P.gown);
+
+  // Hair falling either side of the face, then the face itself.
+  px(5, 3, 6, 5, P.hair);
+  px(5, 5, 1, 4, P.hairDark);
+  px(10, 5, 1, 4, P.hairDark);
+  px(6, 4, 4, 3, P.skin);
+  px(7, 5, 1, 1, P.gownDark);
+  px(9, 5, 1, 1, P.gownDark);
+
+  // Crown.
+  px(5, 2, 6, 1, P.crown);
+  px(5, 1, 1, 1, P.crown);
+  px(8, 1, 1, 1, P.crown);
+  px(10, 1, 1, 1, P.crown);
+
+  // Arms: bound in front while captive, raised once free.
+  if (rescued) {
+    px(3, 6, 2, 2, P.skin);
+    px(11, 6, 2, 2, P.skin);
+  } else {
+    px(4, 8, 8, 2, P.vine);
+    px(4, 9, 8, 1, P.vineDark);
+    px(3, 7, 1, 4, P.vineDark);
+    px(12, 7, 1, 4, P.vineDark);
+  }
+};
 
 /** Builds every tile image once. Call after fonts are ready so letters render. */
 export function buildTileArt(size = TILE_SIZE): TileArt {
@@ -328,10 +581,29 @@ export function buildTileArt(size = TILE_SIZE): TileArt {
   dctx.arc(size / 2, size / 2, 5, 0, Math.PI * 2);
   dctx.fill();
 
+  // Captive and rescued, so the state change costs nothing at draw time.
+  const princesses = new Map<string, HTMLCanvasElement>();
+  for (const rescued of [false, true]) {
+    const [canvas, pctx] = makeCanvas(size);
+    paintPrincess(pctx, size, rescued);
+    princesses.set(String(rescued), canvas);
+  }
+
+  const decors = new Map<string, HTMLCanvasElement>();
+  for (const [kind, painter] of Object.entries(DECOR_PAINTERS) as [DecorKind, Painter][]) {
+    for (let v = 0; v < DECOR_VARIANTS; v++) {
+      const [canvas, dctx2] = makeCanvas(size);
+      painter(dctx2, size, v * 613 + kind.length * 97);
+      decors.set(`${kind}:${v}`, canvas);
+    }
+  }
+
   return {
     tile: (kind, variant) => tiles.get(`${kind}:${variant}`) ?? null,
     letter: (ch, variant) => letters.get(`${ch}:${variant}`) ?? letters.get("A:0")!,
     gate: (unlocked) => gates.get(String(unlocked))!,
     door: () => doorCanvas,
+    princess: (rescued) => princesses.get(String(rescued))!,
+    decor: (kind, variant) => decors.get(`${kind}:${variant}`) ?? decors.get(`${kind}:0`)!,
   };
 }
