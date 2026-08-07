@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GameEngine, emptySnapshot, type GameSnapshot } from "@/game/engine";
 import type { Direction } from "@/game/constants";
+import CheatModal from "./CheatModal";
 import Hud from "./Hud";
 import StageCleared from "./StageCleared";
 import StageProgress from "./StageProgress";
@@ -101,6 +102,14 @@ export default function GameCanvas() {
     engineRef.current?.takeHint();
   }, []);
 
+  const handleCheat = useCallback(
+    (password: string) => engineRef.current?.submitCheat(password) ?? false,
+    [],
+  );
+  const handleCheatDismiss = useCallback(() => {
+    engineRef.current?.closeCheatPrompt();
+  }, []);
+
   const { status, progress, error, paused } = snapshot;
 
   return (
@@ -139,6 +148,10 @@ export default function GameCanvas() {
             />
           )}
 
+          {status === "ready" && snapshot.cheatPrompt && (
+            <CheatModal onSubmit={handleCheat} onDismiss={handleCheatDismiss} />
+          )}
+
           {started && status === "ready" && paused && !snapshot.question && (
             <Overlay>
               <p className="text-lg font-semibold mb-1">Paused</p>
@@ -152,6 +165,7 @@ export default function GameCanvas() {
               score={snapshot.score}
               bestStreak={snapshot.bestStreak}
               isFinal={clearedStage.id === snapshot.stages.length}
+              cheated={snapshot.cheat}
               onDismiss={handleAcknowledgeStage}
             />
           )}

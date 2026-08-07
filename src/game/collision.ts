@@ -1,4 +1,4 @@
-import { HITBOX, TILE_SIZE, type Direction } from "./constants";
+import { HITBOX, TILE_SIZE, WORLD_COLS, WORLD_ROWS, type Direction } from "./constants";
 import { isWalkable } from "./terrain";
 import { keyOf, type GameObject } from "./objects";
 
@@ -71,6 +71,25 @@ export function blockedByTerrain(worldX: number, worldY: number): boolean {
     }
   }
   return false;
+}
+
+/**
+ * The map edge, and nothing else.
+ *
+ * `blockedByTerrain` already covers this for normal play. The cheat walks
+ * through terrain and still needs a wall here: off the grid there is no tile to
+ * draw, no camera clamp, and no way back onto the corridor.
+ *
+ * Measured on the sprite, not the hitbox. The hitbox is inset 8px, so testing
+ * it would let the warrior stand half off the north edge on a tile row of -1.
+ */
+export function outsideWorld(worldX: number, worldY: number): boolean {
+  return (
+    worldX < 0 ||
+    worldY < 0 ||
+    worldX + TILE_SIZE > WORLD_COLS * TILE_SIZE ||
+    worldY + TILE_SIZE > WORLD_ROWS * TILE_SIZE
+  );
 }
 
 export function checkTile(c: Collider): boolean {

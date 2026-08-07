@@ -9,12 +9,15 @@ export default function StageCleared({
   score,
   bestStreak,
   isFinal,
+  cheated,
   onDismiss,
 }: {
   stage: StageStatus;
   score: number;
   bestStreak: number;
   isFinal: boolean;
+  /** The run reached here on the cheat, so it cannot claim the words were solved. */
+  cheated: boolean;
   onDismiss: () => void;
 }) {
   const direction = EXIT_DIRECTION[stage.id];
@@ -34,9 +37,11 @@ export default function StageCleared({
           {stage.name}
         </h2>
         <p className="text-sm text-muted mb-4">
-          {isFinal
-            ? `All ${stage.total} words solved, and nothing on the map is left sealed. The vines fall away — she is waiting at the end of the last corridor.`
-            : `All ${stage.total} words solved. The way ${direction} has opened.`}
+          {cheated
+            ? `You walked through the walls and reached her — ${stage.solved} of ${stage.total} words actually solved. She is not going to ask how you got here.`
+            : isFinal
+              ? `All ${stage.total} words solved, and nothing on the map is left sealed. The vines fall away — she is waiting at the end of the last corridor.`
+              : `All ${stage.total} words solved. The way ${direction} has opened.`}
         </p>
 
         <div className="grid grid-cols-2 gap-2 mb-4 text-left">

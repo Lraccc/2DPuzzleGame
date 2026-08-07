@@ -542,6 +542,47 @@ console.log("\nsprite animation");
   check("frame flips on tick 11", w.player.spriteNum, 2);
 }
 
+// --------------------------------------------------------------------------
+// The cheat drops terrain and object collision. The map edge has to survive it:
+// off the grid there is no tile to draw and the camera has nothing to clamp to.
+console.log("\ncheat (ghost movement)");
+{
+  const w = newWorld();
+  // Straight up out of the spawn is rock two tiles in.
+  run(200, "up", w);
+  const normalRow = tileRow(w.player);
+
+  const g = newWorld();
+  for (let i = 0; i < 200; i++) g.player.update(held("up"), g.objects, g.touch, true);
+  assert("normal movement stops at the wall", normalRow > 0);
+  check("ghost walks through terrain to the north edge", tileRow(g.player), 0);
+  assert("ghost never leaves the map", g.player.worldY >= 0);
+
+  const e = newWorld();
+  for (let i = 0; i < 4000; i++) e.player.update(held("right"), e.objects, e.touch, true);
+  check("ghost stops at the east edge", tileCol(e.player), WORLD_COLS - 1);
+  assert("ghost stays inside the world", e.player.worldX <= (WORLD_COLS - 1) * TILE_SIZE);
+
+  const s = newWorld();
+  for (let i = 0; i < 4000; i++) s.player.update(held("down"), s.objects, s.touch, true);
+  check("ghost reaches the south edge", tileRow(s.player), WORLD_ROWS - 1);
+
+  // Gates are still consumed on the way past, so the map does not stay littered
+  // with slabs the player has already walked through. The engine's cheat branch
+  // of onTouch accepts everything, which is what `() => true` stands in for.
+  const c = newWorld();
+  const gate = [...c.objects.values()].find((o) => o.kind !== "door" && o.row > 0)!;
+  const key = keyOf(gate.col, gate.row);
+  c.player.placeAt(gate.col, gate.row - 1);
+  for (let i = 0; i < 12; i++) c.player.update(held("down"), c.objects, () => true, true);
+  assert("ghost consumes the gate it walks into", !c.objects.has(key));
+  check(
+    "ghost ends up standing on the gate's tile",
+    `${tileCol(c.player)},${tileRow(c.player)}`,
+    `${gate.col},${gate.row}`,
+  );
+}
+
 console.log(
   failures === 0 ? "\nAll gameplay checks passed.\n" : `\n${failures} check(s) FAILED.\n`,
 );

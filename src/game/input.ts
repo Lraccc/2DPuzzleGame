@@ -21,6 +21,8 @@ const KEY_MAP: Record<string, Direction> = {
 
 const PAUSE_KEYS = new Set(["Escape", "KeyP"]);
 const MAP_KEY = "KeyM";
+/** Opens the cheat prompt. Not a movement key, so nothing else wants it. */
+const CHEAT_KEY = "KeyG";
 
 /**
  * True while the user is typing into a field.
@@ -46,6 +48,7 @@ export class InputController {
 
   onPause?: () => void;
   onToggleMap?: () => void;
+  onCheat?: () => void;
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (isEditing(e.target)) return;
@@ -57,6 +60,11 @@ export class InputController {
     if (e.code === MAP_KEY) {
       e.preventDefault();
       if (!e.repeat) this.onToggleMap?.();
+      return;
+    }
+    if (e.code === CHEAT_KEY) {
+      e.preventDefault();
+      if (!e.repeat) this.onCheat?.();
       return;
     }
     const dir = KEY_MAP[e.code];

@@ -97,8 +97,15 @@ export interface GameSnapshot {
   lastFound: string | null;
   /** Non-null while a question is open; the simulation is suspended. */
   question: QuestionPrompt | null;
+  /** True once the cheat has been unlocked: every tile is walkable. */
+  cheat: boolean;
+  /** True while the cheat password prompt is open; the simulation is suspended. */
+  cheatPrompt: boolean;
   revealSeq: number;
 }
+
+/** The cheat password. Compared case-insensitively and trimmed. */
+export const CHEAT_CODE = "goat";
 
 export class GameEngine {
   private ctx: CanvasRenderingContext2D | null = null;
@@ -151,12 +158,17 @@ export class GameEngine {
   private noticeSeq = 0;
   private showMap = true;
 
+  /** Cheat: terrain and gates stop blocking, so the whole map is walkable. */
+  private cheat = false;
+  private cheatPrompt = false;
+
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly onSnapshot: (s: GameSnapshot) => void,
   ) {
     this.input.onPause = () => this.togglePause();
     this.input.onToggleMap = () => this.toggleMap();
+    this.input.onCheat = () => this.openCheatPrompt();
   }
 
   /**
@@ -320,8 +332,47 @@ export class GameEngine {
 
   togglePause() {
     if (this.status !== "ready" || !this.started) return;
-    if (this.pending !== null) return; // Esc belongs to the modal while it is open
+    // Esc belongs to whichever modal is open.
+    if (this.pending !== null || this.cheatPrompt) return;
     this.setPaused(!this.paused);
+  }
+
+  /**
+   * Open the cheat prompt (the G key).
+   *
+   * Held to the same rules as a question: it only opens once the player is
+   * actually in the map, it suspends the simulation so nobody walks into a gate
+   * while typing, and it will not stack on top of a question. Asking again once
+   * the cheat is already on would be a prompt with nothing to do.
+   */
+  openCheatPrompt() {
+    if (this.status !== "ready" || !this.started) return;
+    if (this.pending !== null || this.cheat || this.cheatPrompt) return;
+    this.cheatPrompt = true;
+    this.input.clear();
+    this.dirty = true;
+  }
+
+  closeCheatPrompt() {
+    if (!this.cheatPrompt) return;
+    this.cheatPrompt = false;
+    this.input.clear();
+    this.dirty = true;
+  }
+
+  /**
+   * Check the cheat password.
+   * @returns true if it was right, which turns the cheat on for the rest of the run.
+   */
+  submitCheat(password: string): boolean {
+    if (!this.cheatPrompt) return false;
+    if (password.trim().toLowerCase() !== CHEAT_CODE) return false;
+    this.cheat = true;
+    this.cheatPrompt = false;
+    this.input.clear();
+    this.setNotice("Cheat active — every tile is open. Walk to the princess.");
+    this.dirty = true;
+    return true;
   }
 
   setPaused(paused: boolean) {
@@ -398,6 +449,24 @@ export class GameEngine {
       this.stageCleared = last.id;
       this.dirty = true;
     }
+  }
+
+  /**
+   * Standing on the princess ends the run.
+   *
+   * Only checked under the cheat. In a normal game the ending is earned by
+   * solving the last word, and `checkStageCleared` fires it there -- but a
+   * cheated run never solves anything, so without this the walk to her would
+   * arrive at a sprite that does not react.
+   */
+  private checkArrival() {
+    if (this.finished) return;
+    const col = Math.floor((this.player.worldX + TILE_SIZE / 2) / TILE_SIZE);
+    const row = Math.floor((this.player.worldY + TILE_SIZE / 2) / TILE_SIZE);
+    if (col !== PRINCESS_TILE[0] || row !== PRINCESS_TILE[1]) return;
+    this.finished = true;
+    this.stageCleared = LEVELS[LEVELS.length - 1].id;
+    this.dirty = true;
   }
 
   /** Dismiss the stage-cleared banner. */
@@ -483,6 +552,8 @@ export class GameEngine {
     this.stageCleared = null;
     this.finished = false;
     this.notice = null;
+    this.cheat = false;
+    this.cheatPrompt = false;
     this.setPaused(false);
     this.input.clear();
     this.dirty = true;
@@ -519,9 +590,12 @@ export class GameEngine {
     this.accumulator += Math.min(now - this.lastTime, 250);
     this.lastTime = now;
 
-    const suspended = this.paused || this.pending !== null;
+    const suspended = this.paused || this.pending !== null || this.cheatPrompt;
     while (this.accumulator >= TICK_MS) {
-      if (!suspended) this.player.update(this.input.state, this.objects, this.onTouch);
+      if (!suspended) {
+        this.player.update(this.input.state, this.objects, this.onTouch, this.cheat);
+        if (this.cheat) this.checkArrival();
+      }
       this.accumulator -= TICK_MS;
     }
 
@@ -541,6 +615,21 @@ export class GameEngine {
    * feel of eating through the gates.
    */
   private readonly onTouch = (obj: GameObject): boolean => {
+    // The cheat consumes everything it walks into. Gates still uncover their
+    // letter on the way past, so the map fills in behind the player rather than
+    // going blank -- but nothing is marked *solved*, because it was not.
+    if (this.cheat) {
+      if (obj.kind !== "door") {
+        const completed = this.tracker.reveal(obj.col, obj.row);
+        if (completed.length > 0) {
+          this.lastFound = completed[completed.length - 1].text;
+          this.revealSeq++;
+        }
+      }
+      this.dirty = true;
+      return true;
+    }
+
     // Doors first. They stand on carved floor that belongs to no word, so the
     // isUnlocked check below would wave them straight through.
     if (obj.kind === "door") {
@@ -834,6 +923,8 @@ export class GameEngine {
             hintsLeft: hintBudget(pending.text.length) - hintsUsed,
           }
         : null,
+      cheat: this.cheat,
+      cheatPrompt: this.cheatPrompt,
       revealSeq: this.revealSeq,
     });
   }
@@ -870,5 +961,7 @@ export const emptySnapshot = (): GameSnapshot => ({
   words: [],
   lastFound: null,
   question: null,
+  cheat: false,
+  cheatPrompt: false,
   revealSeq: 0,
 });

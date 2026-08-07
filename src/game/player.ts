@@ -5,7 +5,13 @@ import {
   TILE_SIZE,
   type Direction,
 } from "./constants";
-import { blockedByObjects, blockedByTerrain, checkObject, step } from "./collision";
+import {
+  blockedByObjects,
+  blockedByTerrain,
+  checkObject,
+  outsideWorld,
+  step,
+} from "./collision";
 import type { GameObject } from "./objects";
 import { keyOf } from "./objects";
 import type { InputState } from "./input";
@@ -47,8 +53,18 @@ export class Player {
    * priority (up beats down beats left beats right, so no diagonals), collision
    * is tested against the proposed position, the object under the player is
    * resolved, and only then does the player actually move.
+   *
+   * `ghost` is the cheat. It drops terrain and object collision, leaving only
+   * the map edge, so every tile is reachable on foot. `onTouch` still runs --
+   * the engine wants gates consumed and letters uncovered as they are walked,
+   * not left standing on a map you are strolling through.
    */
-  update(input: InputState, objects: Map<string, GameObject>, onTouch: TouchHandler) {
+  update(
+    input: InputState,
+    objects: Map<string, GameObject>,
+    onTouch: TouchHandler,
+    ghost = false,
+  ) {
     this.moving = input.up || input.down || input.left || input.right;
     if (!this.moving) return;
 
@@ -58,17 +74,20 @@ export class Player {
     else this.direction = "right";
 
     const next = step(this.worldX, this.worldY, this.direction, this.speed);
-    const terrainBlocked = blockedByTerrain(next.worldX, next.worldY);
+    const terrainBlocked = ghost
+      ? outsideWorld(next.worldX, next.worldY)
+      : blockedByTerrain(next.worldX, next.worldY);
 
     const hit = checkObject(this, objects);
     if (hit.target && onTouch(hit.target)) {
       objects.delete(keyOf(hit.target.col, hit.target.row));
     }
+    const objectBlocked = hit.blocked && !ghost;
 
-    if (!terrainBlocked && !hit.blocked) {
+    if (!terrainBlocked && !objectBlocked) {
       this.worldX = next.worldX;
       this.worldY = next.worldY;
-    } else if (terrainBlocked && !hit.blocked) {
+    } else if (terrainBlocked && !objectBlocked && !ghost) {
       // Only the terrain is in the way, which in a one-tile corridor usually
       // means the player is mid-tile on the other axis rather than genuinely
       // facing a wall. Ease them onto the grid instead of refusing the turn.

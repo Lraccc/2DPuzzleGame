@@ -53,8 +53,19 @@ export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
   return (
     <aside className="w-full lg:w-72 shrink-0 rounded-lg border border-border bg-surface p-4">
       <div className="mb-3">
-        <div className="text-[11px] uppercase tracking-wider text-muted">
-          Region {level} of 3
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] uppercase tracking-wider text-muted">
+            Region {level} of 3
+          </div>
+          {/* A cheated run still counts score and words, so say so plainly. */}
+          {snapshot.cheat && (
+            <span
+              className="rounded border border-red-500/40 bg-red-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-red-300"
+              title="Every tile is walkable"
+            >
+              Cheat
+            </span>
+          )}
         </div>
         <div className="text-base font-semibold text-accent">{levelName}</div>
       </div>
