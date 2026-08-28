@@ -9,9 +9,19 @@
  * were fixed on the way over from the Java, which are otherwise easy to regress
  * without noticing.
  */
-import { TILE_SIZE, WORLD_COLS, WORLD_ROWS } from "../src/game/constants";
+import {
+  GIFT_BOX_HINTS,
+  GIFT_BOX_SKIP_TOKENS,
+  GIFT_BOX_TIME_BOOSTS,
+  QUESTION_DURATION_MS,
+  TICK_MS,
+  TILE_SIZE,
+  WORLD_COLS,
+  WORLD_ROWS,
+} from "../src/game/constants";
 import { checkObject } from "../src/game/collision";
 import { createObjects, keyOf, type GameObject } from "../src/game/objects";
+import { GameEngine, CHEAT_CODE, type GameSnapshot } from "../src/game/engine";
 import { Player } from "../src/game/player";
 import {
   PUZZLES,
@@ -21,10 +31,12 @@ import {
   missingClues,
   wordId,
 } from "../src/game/words";
+import { QuizState } from "../src/game/quiz";
+import { recordBadgeTier, storedBadgeTier } from "../src/game/progress";
 import { GATES, ACCESS } from "../src/game/data/objects";
 import { DOORS } from "../src/game/data/links";
 import { WORDS } from "../src/game/data/words";
-import { LEVELS } from "../src/game/levels";
+import { LEVELS, PRINCESS_TILE } from "../src/game/levels";
 import { isWalkable, tileAt } from "../src/game/terrain";
 import type { InputState } from "../src/game/input";
 
@@ -581,6 +593,489 @@ console.log("\ncheat (ghost movement)");
     `${tileCol(c.player)},${tileRow(c.player)}`,
     `${gate.col},${gate.row}`,
   );
+}
+
+// ============================================================================
+// Timed quiz maps: per-region countdown, the full-lockout timeout penalty,
+// the speed bonus, the three inventory pools, Gift Boxes, and badge tiers.
+//
+// Unlike everything above, this drives the real `GameEngine` directly rather
+// than mirroring its rules with the lower-level pieces. That is possible
+// headlessly because the constructor and every method exercised below never
+// touch the canvas, `document`, or `requestAnimationFrame` -- only `start()`,
+// `resize()` and `render()` do, and none of them are called here. Movement is
+// driven by writing straight into the engine's own `input.state` (the exact
+// object its tick loop reads every frame), and time is advanced with
+// `advanceTicks()`, a small seam added to engine.ts for exactly this purpose:
+// it runs the same fixed-timestep `tick()` production play uses, just without
+// waiting on `requestAnimationFrame` or sleeping for real seconds. See the
+// timer note in AGENT_SPEC.md and the design doc for why the countdown has to
+// be built this way.
+//
+// A few places below reach past a `private` field via `as unknown as {...}`
+// (e.g. the player's world position, or the `QuizState` instance backing the
+// inventory). TypeScript's `private` is compile-time only, and this is
+// whitebox test setup, not a redesign: `player.worldX/Y` and every `QuizState`
+// field touched are already runtime-public, and no engine.ts behavior below
+// is faked -- only preconditions (seeded inventory, a "just solved" region)
+// that would otherwise require re-walking a maze this file already proves
+// reachable elsewhere in "the whole crossword is reachable on foot".
+// ============================================================================
+
+/** Bare stand-in for a canvas: start()/resize()/render() are never called, so nothing ever calls a method on it. */
+const fakeCanvas = () => ({}) as unknown as HTMLCanvasElement;
+
+/** Whitebox read of the player's current tile -- see the note above. There is no public position getter, and none is warranted for this alone. */
+function engineTile(engine: GameEngine) {
+  const { player } = engine as unknown as { player: Player };
+  return { col: Math.floor(player.worldX / TILE_SIZE), row: Math.floor(player.worldY / TILE_SIZE) };
+}
+
+/** Whitebox handle on the engine's inventory/timer state, for seeding preconditions -- see the note above. */
+function engineQuiz(engine: GameEngine) {
+  return (engine as unknown as { quiz: QuizState }).quiz;
+}
+
+/** Whitebox handles used only to set up "a region just got solved" without re-walking the maze -- see the note above. */
+function engineInternals(engine: GameEngine) {
+  return engine as unknown as { puzzles: PuzzleState; checkStageCleared: () => void };
+}
+
+/** Advance one tick at a time until `done()` is true or `maxTicks` is exhausted, mirroring `walkUntil` above but keyed off engine state instead of a hand-rolled World. */
+function tickUntil(engine: GameEngine, done: () => boolean, maxTicks = 4000): boolean {
+  for (let i = 0; i < maxTicks && !done(); i++) engine.advanceTicks(1);
+  return done();
+}
+
+/**
+ * A minimal in-memory stand-in for `window.localStorage`.
+ *
+ * The existing script has no precedent for this -- `audio.ts`'s mute
+ * persistence is never exercised headlessly today (grep confirms it), so
+ * `storedMuted()` has only ever run down its SSR-safe `typeof window ===
+ * "undefined"` branch in this file. Badge persistence needs the *other*
+ * branch actually exercised -- real get/set round-tripping -- to prove
+ * "never downgrade", so this adds the smallest seam that does that: a real
+ * `window.localStorage` Node has never had, not a change to progress.ts's
+ * own SSR guard or try/catch, which stay exactly as production has them.
+ */
+class FakeStorage {
+  private store = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.store.has(key) ? this.store.get(key)! : null;
+  }
+  setItem(key: string, value: string): void {
+    this.store.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.store.delete(key);
+  }
+  clear(): void {
+    this.store.clear();
+  }
+}
+const fakeStorage = new FakeStorage();
+(globalThis as unknown as { window: { localStorage: FakeStorage } }).window = {
+  localStorage: fakeStorage,
+};
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: per-region countdown lengths");
+{
+  check("region 1 (The Crystal Vault)", QUESTION_DURATION_MS[1], 30_000);
+  check("region 2 (The Ember Wastes)", QUESTION_DURATION_MS[2], 20_000);
+  check("region 3 (The Overgrowth)", QUESTION_DURATION_MS[3], 10_000);
+  assert(
+    "difficulty ramps down region by region, via the timer alone",
+    QUESTION_DURATION_MS[1] > QUESTION_DURATION_MS[2] &&
+      QUESTION_DURATION_MS[2] > QUESTION_DURATION_MS[3],
+  );
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: a question's timer actually expires (region 1, 30s)");
+let snapshotA: GameSnapshot | null = null;
+const engineA = new GameEngine(fakeCanvas(), (s) => {
+  snapshotA = s;
+});
+{
+  engineA.begin();
+  // A Time Boost seeded before the timeout, spent again after the lockout
+  // lifts -- proves the "blocked during lockout" checks below are actually
+  // blocking on the lockout, not just failing because inventory is empty.
+  engineQuiz(engineA).timeBoosts = 1;
+
+  engineA.input.state.down = true;
+  assert(
+    "STRING's gate opens",
+    tickUntil(engineA, () => engineA.getQuestionRemainingMs() !== null, 200),
+  );
+  engineA.input.state.down = false;
+
+  assert("it is STRING", PUZZLES[snapshotA!.question!.index].id === "STRING@V3,3");
+  const opened = engineA.getQuestionRemainingMs();
+  assert(
+    "a fresh 30s countdown starts the moment the question opens",
+    opened !== null && opened > 29_000 && opened <= 30_000,
+  );
+  check("streak has not moved yet", snapshotA!.streak, 0);
+
+  // Run the clock down to just short of the deadline: still open, no lockout.
+  const nearEdge = Math.floor((opened! - 200) / TICK_MS);
+  engineA.advanceTicks(nearEdge);
+  assert(
+    "still counting down just before the deadline",
+    (engineA.getQuestionRemainingMs() ?? 0) > 0 && engineA.getLockoutRemainingMs() === null,
+  );
+  assert("question still open, no penalty yet", snapshotA!.question!.attempts === 0);
+
+  // Cross it.
+  engineA.advanceTicks(Math.ceil(400 / TICK_MS));
+  assert(
+    "the countdown reaching zero opens a full lockout",
+    engineA.getQuestionRemainingMs() === null && engineA.getLockoutRemainingMs() !== null,
+  );
+  const lockout = engineA.getLockoutRemainingMs()!;
+  assert("the lockout is the full 60s", lockout > 59_000 && lockout <= 60_000);
+  check(
+    "timeout counts as a wrong answer: attempts went up",
+    snapshotA!.question!.attempts,
+    1,
+  );
+  check("...and the streak reset, exactly like a rejected submission", snapshotA!.streak, 0);
+  assert("the SAME question is still what's open", snapshotA!.question!.index === PUZZLES.findIndex((p) => p.id === "STRING@V3,3"));
+
+  console.log("\ntimed quiz: full lockout blocks movement and every other interaction");
+  const frozen = engineTile(engineA);
+  assert("cannot answer while locked out", !engineA.answerQuestion("string"));
+  assert("cannot take the per-word hint while locked out", !engineA.takeHint());
+  assert("cannot spend the seeded Time Boost while locked out", !engineA.useTimeBoost());
+  engineA.dismissQuestion();
+  // A real snapshot flush, not a stale read: if the lockout guard on
+  // `dismissQuestion` were missing, this call would have cleared `pending`
+  // and set the dirty flag, and this `advanceTicks(0)` would surface it.
+  engineA.advanceTicks(0);
+  assert("cannot walk away while locked out", snapshotA!.question !== null);
+
+  // "up" is open floor from spawn (see the cheat test above: rock is two
+  // tiles further north), so if suspension were broken this would move.
+  engineA.input.state.up = true;
+  engineA.advanceTicks(30);
+  engineA.input.state.up = false;
+  const stillFrozen = engineTile(engineA);
+  assert(
+    "movement is fully suspended during the lockout",
+    stillFrozen.col === frozen.col && stillFrozen.row === frozen.row,
+  );
+
+  console.log("\ntimed quiz: the same question reopens with a fresh timer once the lockout ends");
+  const lockoutRemaining = engineA.getLockoutRemainingMs()!;
+  engineA.advanceTicks(Math.floor((lockoutRemaining - 200) / TICK_MS));
+  assert("still locked out just before it ends", engineA.getLockoutRemainingMs() !== null);
+  engineA.advanceTicks(Math.ceil(400 / TICK_MS));
+
+  assert("the lockout has lifted", engineA.getLockoutRemainingMs() === null);
+  const reopened = engineA.getQuestionRemainingMs();
+  assert("a fresh full-length timer is running again", reopened !== null && reopened > 29_000);
+  assert(
+    "it did NOT skip to a different question",
+    PUZZLES[snapshotA!.question!.index].id === "STRING@V3,3",
+  );
+  assert("interactions work again now that the lockout is over", engineA.useTimeBoost());
+  // `useTimeBoost()` sets the engine's dirty flag but -- like every mutating
+  // engine method -- does not call `emit()` itself; only `frame()`/
+  // `advanceTicks()` do. Production always has a live rAF loop supplying the
+  // "next frame" that flushes it; headlessly, `advanceTicks(0)` stands in for
+  // that (zero ticks, so it can never itself trip a timer).
+  engineA.advanceTicks(0);
+  check("...which spent the seeded Time Boost", snapshotA!.inventoryTimeBoosts, 0);
+
+  // Answer it for real, comfortably under 50% of the new window remaining so
+  // this particular solve does not also trigger a speed bonus (that flow is
+  // covered on its own below) -- keeping this test about the timeout/lockout
+  // cycle, not the reward on top of it.
+  const beforeAnswer = engineA.getQuestionRemainingMs()!;
+  engineA.advanceTicks(Math.ceil((beforeAnswer - 14_000) / TICK_MS));
+  assert("well under half the window left", (engineA.getQuestionRemainingMs() ?? 0) <= 15_000);
+  assert("answering correctly finally solves it", engineA.answerQuestion("string"));
+  engineA.advanceTicks(0); // flush -- see the note above
+  assert("no speed bonus this time -- too little time was left", !snapshotA!.speedBonusPending);
+  check("question closed", snapshotA!.question, null);
+  // 100 base - 20 for the one prior "wrong" (the timeout) = 80; not clean, no streak bonus.
+  check("score reflects the timeout's attempts penalty, same formula as a wrong guess", snapshotA!.score, 80);
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: a fast correct answer offers a speed-bonus choice, which grants the chosen reward");
+{
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engine.begin();
+  engine.input.state.down = true;
+  assert(
+    "STRING's gate opens",
+    tickUntil(engine, () => engine.getQuestionRemainingMs() !== null, 200),
+  );
+  engine.input.state.down = false;
+
+  // Every mutating engine method below sets the dirty flag but relies on the
+  // next `frame()`/`advanceTicks()` to actually flush a snapshot -- see the
+  // note in the timeout/lockout test above. `flush()` stands in for that.
+  const flush = () => engine.advanceTicks(0);
+
+  const remaining = engine.getQuestionRemainingMs()!;
+  assert("well over half the 30s window still remains", remaining > 15_000);
+
+  assert("answered correctly and fast", engine.answerQuestion("string"));
+  flush();
+  assert("a speed bonus is now pending", snapshot!.speedBonusPending);
+  assert(
+    "the question stays open on the just-solved word, not a fresh one",
+    snapshot!.question !== null && PUZZLES[snapshot!.question!.index].id === "STRING@V3,3",
+  );
+  check("the clean-solve score already landed", snapshot!.score, 150); // 100 + 50 clean bonus
+  check("nothing granted yet -- the reward hasn't been picked", snapshot!.inventoryTimeBoosts, 0);
+  assert("cannot submit another answer while a reward choice is pending", !engine.answerQuestion("string"));
+  engine.dismissQuestion();
+  flush();
+  assert("cannot walk away while a reward choice is pending either", snapshot!.question !== null);
+
+  engine.chooseSpeedBonus("timeBoosts");
+  flush();
+  assert("choosing a reward closes the question", snapshot!.question === null);
+  assert("the pending choice is cleared", !snapshot!.speedBonusPending);
+  check("+1 Time Boost was granted", snapshot!.inventoryTimeBoosts, 1);
+  check("earning a reward does not count as spending one", snapshot!.inventoryItemsUsed, 0);
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: inventory hint / time boost / skip token spend as specified");
+{
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engineQuiz(engine).hints = 2;
+  engineQuiz(engine).timeBoosts = 1;
+  engineQuiz(engine).skipTokens = 1;
+
+  engine.begin();
+  engine.input.state.down = true;
+  assert(
+    "STRING's gate opens",
+    tickUntil(engine, () => engine.getQuestionRemainingMs() !== null, 200),
+  );
+  engine.input.state.down = false;
+  const index = snapshot!.question!.index;
+  // See the flush note in the speed-bonus test above.
+  const flush = () => engine.advanceTicks(0);
+
+  const scoreBefore = snapshot!.score;
+  assert("inventory hint reveals a letter", engine.useInventoryHint());
+  flush();
+  check("no score penalty for an inventory hint", snapshot!.score, scoreBefore);
+  check("one inventory hint spent", snapshot!.inventoryHints, 1);
+  check("inventoryItemsUsed counts it", snapshot!.inventoryItemsUsed, 1);
+  check(
+    "the per-word hint budget is untouched -- separate pools",
+    snapshot!.question!.hintsUsed,
+    0,
+  );
+  assert("the pattern shows the revealed letter", snapshot!.question!.pattern[0] === "S");
+
+  const before = engine.getQuestionRemainingMs()!;
+  assert("time boost spends and extends the deadline", engine.useTimeBoost());
+  flush();
+  const after = engine.getQuestionRemainingMs()!;
+  assert("about 5000ms were added", after - before > 4_900 && after - before < 5_100);
+  check("one inventory time boost spent", snapshot!.inventoryTimeBoosts, 0);
+  check("inventoryItemsUsed is now 2", snapshot!.inventoryItemsUsed, 2);
+
+  assert("skip token solves without a correct submission", engine.useSkipToken());
+  flush();
+  check("question closed", snapshot!.question, null);
+  assert("STRING is marked solved", snapshot!.words[index].solved);
+  check("one inventory skip token spent", snapshot!.inventorySkipTokens, 0);
+  check("inventoryItemsUsed is now 3", snapshot!.inventoryItemsUsed, 3);
+  check("a skip is never a clean solve -- streak resets", snapshot!.streak, 0);
+
+  const empty = new GameEngine(fakeCanvas(), () => undefined);
+  empty.begin();
+  empty.input.state.down = true;
+  tickUntil(empty, () => empty.getQuestionRemainingMs() !== null, 200);
+  empty.input.state.down = false;
+  assert("useInventoryHint refuses with none in inventory", !empty.useInventoryHint());
+  assert("useTimeBoost refuses with none in inventory", !empty.useTimeBoost());
+  assert("useSkipToken refuses with none in inventory", !empty.useSkipToken());
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: Gift Box grants exactly the chosen reward, nothing else");
+{
+  const hints = new QuizState();
+  hints.grantGift("hints");
+  check("+2 Hints", hints.hints, GIFT_BOX_HINTS);
+  check("nothing else granted", hints.timeBoosts + hints.skipTokens, 0);
+
+  const boosts = new QuizState();
+  boosts.grantGift("timeBoosts");
+  check("+2 Time Boosts", boosts.timeBoosts, GIFT_BOX_TIME_BOOSTS);
+  check("nothing else granted", boosts.hints + boosts.skipTokens, 0);
+
+  const skip = new QuizState();
+  skip.grantGift("skipTokens");
+  check("+1 Skip Token", skip.skipTokens, GIFT_BOX_SKIP_TOKENS);
+  check("nothing else granted", skip.hints + skip.timeBoosts, 0);
+  check("granting a gift never counts as spending", skip.inventoryItemsUsed, 0);
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: badge tier priority -- Gold beats Silver beats Bronze");
+{
+  check("not finished yet: no badge", new QuizState().badgeTier(false), 0);
+
+  const flawless = new QuizState();
+  check("finished, flawless, no items used: Gold", flawless.badgeTier(true), 3);
+
+  const flawlessButSpent = new QuizState();
+  flawlessButSpent.inventoryItemsUsed = 2;
+  check(
+    "flawless still wins even if inventory was used: Gold",
+    flawlessButSpent.badgeTier(true),
+    3,
+  );
+
+  const cleanInventory = new QuizState();
+  cleanInventory.markWrong();
+  check("not flawless, but nothing spent: Silver", cleanInventory.badgeTier(true), 2);
+
+  const neither = new QuizState();
+  neither.markWrong();
+  neither.inventoryItemsUsed = 1;
+  check("not flawless AND something spent: Bronze", neither.badgeTier(true), 1);
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: badge persistence never downgrades a previously-earned tier");
+{
+  fakeStorage.clear();
+  check("nothing stored yet reads as tier 0", storedBadgeTier(), 0);
+  check("recording Silver persists it", recordBadgeTier(2), 2);
+  check("stored tier is now Silver", storedBadgeTier(), 2);
+  check("a later Bronze result does not downgrade it", recordBadgeTier(1), 2);
+  check("stored tier is still Silver", storedBadgeTier(), 2);
+  check("a later Gold result raises it", recordBadgeTier(3), 3);
+  check("stored tier is now Gold", storedBadgeTier(), 3);
+  check("recording Gold again is stable", recordBadgeTier(3), 3);
+}
+
+// --------------------------------------------------------------------------
+console.log(
+  "\ntimed quiz: Gift Box on region clear (never the final one); badge computed and persisted on finishing",
+);
+{
+  fakeStorage.clear();
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  // `checkStageCleared`/`claimGift`/`acknowledgeStage`/`reset` are exercised
+  // directly (see the whitebox note up top), which sets the engine's `dirty`
+  // flag exactly like production does but never itself calls `emit()` --
+  // that only happens from `frame()`/`advanceTicks()`. `advanceTicks(0)`
+  // runs zero ticks (so it can never trip a timer) and just flushes the
+  // pending snapshot, standing in for "the next real frame would have
+  // reported this" after each such call.
+  const flush = () => engine.advanceTicks(0);
+  const solveRegion = (level: number) => {
+    const internals = engineInternals(engine);
+    for (const { p, i } of PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === level)) {
+      internals.puzzles.answer(i, p.text);
+    }
+    internals.checkStageCleared();
+    flush();
+  };
+
+  assert("claiming a gift with no stage cleared is refused", !engine.claimGift("hints"));
+
+  solveRegion(1);
+  assert("region 1 clearing reports stageCleared = 1", snapshot!.stageCleared === 1);
+  assert("no badge yet -- region 1 is not the final one", snapshot!.runBadgeTier === null);
+  assert("Gift Box can be claimed on a non-final clear", engine.claimGift("skipTokens"));
+  flush();
+  check("it grants a Skip Token", snapshot!.inventorySkipTokens, GIFT_BOX_SKIP_TOKENS);
+  engine.acknowledgeStage();
+
+  solveRegion(2);
+  assert("region 2 clearing also offers a Gift Box", engine.claimGift("hints"));
+  flush();
+  check("it grants +2 Hints", snapshot!.inventoryHints, GIFT_BOX_HINTS);
+  engine.acknowledgeStage();
+
+  solveRegion(3);
+  assert("the run is finished", snapshot!.stageCleared === 3);
+  assert("no Gift Box on the final region's completion", !engine.claimGift("timeBoosts"));
+  assert("a badge tier was computed", snapshot!.runBadgeTier !== null);
+  check(
+    "flawless (no wrong/timed-out answers) and nothing consumed -- Gold",
+    snapshot!.runBadgeTier,
+    3,
+  );
+  check("the persisted best-ever tier is now Gold", snapshot!.bestBadgeTier, 3);
+
+  // A second, worse run must not erase the Gold already on record: a wrong
+  // answer (breaking flawless) AND an inventory item spent (breaking the
+  // Silver condition too), so this run lands squarely on Bronze.
+  engine.reset();
+  flush();
+  engineQuiz(engine).markWrong();
+  engineQuiz(engine).inventoryItemsUsed = 1;
+  solveRegion(1);
+  engine.acknowledgeStage();
+  solveRegion(2);
+  engine.acknowledgeStage();
+  solveRegion(3);
+  check("this run is only Bronze (not flawless)", snapshot!.runBadgeTier, 1);
+  check(
+    "but the persisted best-ever tier stays Gold -- never downgraded",
+    snapshot!.bestBadgeTier,
+    3,
+  );
+}
+
+// --------------------------------------------------------------------------
+console.log("\ntimed quiz: a cheated finish never earns or persists a badge");
+{
+  fakeStorage.clear();
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engine.begin();
+  // `openCheatPrompt`/`togglePause` both gate on `status === "ready"`, which
+  // only `start()`'s asset-loading flow ever sets -- and `start()` is
+  // exactly what this whole file avoids calling, since it touches the
+  // canvas/DOM. Every rule under test here is unaffected by `status`, so
+  // this whitebox nudge (not a redesign) lets the real cheat-prompt flow run
+  // the same way it would once assets have actually loaded.
+  (engine as unknown as { status: string }).status = "ready";
+  engine.openCheatPrompt();
+  assert("cheat password accepted", engine.submitCheat(CHEAT_CODE));
+
+  // Teleport straight to the princess rather than ghost-walking the whole
+  // map -- `checkArrival()` only cares about the player's current tile, and
+  // ghost movement across 2500 tiles is already covered by the cheat tests
+  // above; this test is about the badge, not the walk.
+  const internals = engine as unknown as { player: Player; checkArrival: () => void };
+  internals.player.placeAt(PRINCESS_TILE[0], PRINCESS_TILE[1]);
+  internals.checkArrival();
+  engine.advanceTicks(0); // flush the snapshot -- see the note in the Gift Box test above
+
+  assert("the run is reported finished", snapshot!.stageCleared === 3);
+  check("no badge tier is computed for a cheated finish", snapshot!.runBadgeTier, null);
+  check("the persisted best-ever tier is untouched", snapshot!.bestBadgeTier, 0);
 }
 
 console.log(

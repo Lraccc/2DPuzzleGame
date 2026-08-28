@@ -66,3 +66,36 @@ export const SPRITE_FRAME_TICKS = 11;
 export const ACCESS_CHARGES = 9999;
 
 export type Direction = "up" | "down" | "left" | "right";
+
+/**
+ * Timed quiz maps: per-region countdown, the full-lockout timeout penalty,
+ * the speed-bonus reward, and the three inventory pools it and Gift Boxes
+ * feed. See AGENT_SPEC.md's timed-quiz section for the full rules.
+ */
+
+/**
+ * Countdown length per region, in ms. Difficulty changes ONLY via this --
+ * the clues and words themselves are reused as-is.
+ *
+ * Keyed by plain `number` rather than `1 | 2 | 3` to match `HiddenWord.level`
+ * (see src/game/data/words.ts, generated and untyped-narrow on purpose).
+ */
+export const QUESTION_DURATION_MS: Record<number, number> = {
+  1: 30_000,
+  2: 20_000,
+  3: 10_000,
+};
+
+/** How long the whole game freezes behind the "Time's Up" overlay after a timeout. */
+export const LOCKOUT_MS = 60_000;
+
+/** A correct answer with MORE than this fraction of the question's time still left earns a speed bonus. */
+export const SPEED_BONUS_TIME_FRACTION = 0.5;
+
+/** One Time Boost, earned or spent, is worth this many extra ms on the open question's clock. */
+export const TIME_BOOST_MS = 5_000;
+
+/** What a Gift Box grants for each of its three choices. */
+export const GIFT_BOX_HINTS = 2;
+export const GIFT_BOX_TIME_BOOSTS = 2;
+export const GIFT_BOX_SKIP_TOKENS = 1;

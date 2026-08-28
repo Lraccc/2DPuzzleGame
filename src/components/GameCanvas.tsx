@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GameEngine, emptySnapshot, type GameSnapshot } from "@/game/engine";
 import type { Direction } from "@/game/constants";
+import BadgeCase from "./BadgeCase";
 import CheatModal from "./CheatModal";
 import Hud from "./Hud";
-import StageCleared from "./StageCleared";
+import StageCleared, { type RewardChoice } from "./StageCleared";
 import StageProgress from "./StageProgress";
-import QuestionModal from "./QuestionModal";
+import QuestionModal, { type SpeedBonusReward } from "./QuestionModal";
 import TitleScreen from "./TitleScreen";
 import TouchControls from "./TouchControls";
 
@@ -18,6 +19,11 @@ export default function GameCanvas() {
   const [snapshot, setSnapshot] = useState<GameSnapshot>(emptySnapshot);
   const [started, setStarted] = useState(false);
   const [dismissedSeq, setDismissedSeq] = useState(0);
+
+  // Badge Case: a passive view, so it gets its own open/closed flag rather
+  // than an engine snapshot field -- opening it never suspends or otherwise
+  // touches the simulation.
+  const [badgeCaseOpen, setBadgeCaseOpen] = useState(false);
 
   const [dismissedNotice, setDismissedNotice] = useState(0);
 
@@ -102,6 +108,32 @@ export default function GameCanvas() {
     engineRef.current?.takeHint();
   }, []);
 
+  // Stable identities, same reasoning as handleAnswer above: QuestionModal's
+  // polling effect restarts its rAF loop whenever either of these changes.
+  const getQuestionRemainingMs = useCallback(
+    () => engineRef.current?.getQuestionRemainingMs() ?? null,
+    [],
+  );
+  const getLockoutRemainingMs = useCallback(
+    () => engineRef.current?.getLockoutRemainingMs() ?? null,
+    [],
+  );
+  const handleUseInventoryHint = useCallback(() => {
+    engineRef.current?.useInventoryHint();
+  }, []);
+  const handleUseTimeBoost = useCallback(() => {
+    engineRef.current?.useTimeBoost();
+  }, []);
+  const handleUseSkipToken = useCallback(() => {
+    engineRef.current?.useSkipToken();
+  }, []);
+  const handleChooseSpeedBonus = useCallback((reward: SpeedBonusReward) => {
+    engineRef.current?.chooseSpeedBonus(reward);
+  }, []);
+  const handleClaimGift = useCallback((choice: RewardChoice) => {
+    engineRef.current?.claimGift(choice);
+  }, []);
+
   const handleCheat = useCallback(
     (password: string) => engineRef.current?.submitCheat(password) ?? false,
     [],
@@ -109,6 +141,11 @@ export default function GameCanvas() {
   const handleCheatDismiss = useCallback(() => {
     engineRef.current?.closeCheatPrompt();
   }, []);
+
+  // Stable identities for the same reason as handleDismiss above: BadgeCase
+  // keys its Escape-to-close listener on `onClose`.
+  const handleOpenBadgeCase = useCallback(() => setBadgeCaseOpen(true), []);
+  const handleCloseBadgeCase = useCallback(() => setBadgeCaseOpen(false), []);
 
   const { status, progress, error, paused } = snapshot;
 
@@ -145,6 +182,16 @@ export default function GameCanvas() {
               onAnswer={handleAnswer}
               onHint={handleHint}
               onDismiss={handleDismiss}
+              getQuestionRemainingMs={getQuestionRemainingMs}
+              getLockoutRemainingMs={getLockoutRemainingMs}
+              inventoryHints={snapshot.inventoryHints}
+              inventoryTimeBoosts={snapshot.inventoryTimeBoosts}
+              inventorySkipTokens={snapshot.inventorySkipTokens}
+              onUseInventoryHint={handleUseInventoryHint}
+              onUseTimeBoost={handleUseTimeBoost}
+              onUseSkipToken={handleUseSkipToken}
+              speedBonusAvailable={snapshot.speedBonusPending}
+              onChooseSpeedBonus={handleChooseSpeedBonus}
             />
           )}
 
@@ -167,6 +214,9 @@ export default function GameCanvas() {
               isFinal={clearedStage.id === snapshot.stages.length}
               cheated={snapshot.cheat}
               onDismiss={handleAcknowledgeStage}
+              onClaimGift={handleClaimGift}
+              runBadgeTier={snapshot.runBadgeTier ?? undefined}
+              bestBadgeTier={snapshot.bestBadgeTier}
             />
           )}
 
@@ -189,6 +239,14 @@ export default function GameCanvas() {
               progress={progress}
               onStart={handleStart}
             />
+          )}
+
+          {/* z-40 in BadgeCase itself, strictly above QuestionModal (z-10),
+              StageCleared/TitleScreen (z-20) and CheatModal (z-30), so it is
+              always reachable and never collides with whichever of those
+              also happens to be mounted. */}
+          {badgeCaseOpen && (
+            <BadgeCase bestTier={snapshot.bestBadgeTier} onClose={handleCloseBadgeCase} />
           )}
         </div>
 
@@ -229,6 +287,16 @@ export default function GameCanvas() {
             >
               Restart
             </button>
+            {/* No status/started gate, matching Mute: a passive view, safe to
+                open from the title screen or mid-run alike. */}
+            <button
+              type="button"
+              onClick={handleOpenBadgeCase}
+              title="View earned badges"
+              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted"
+            >
+              🏅 Badges
+            </button>
           </div>
         </div>
 
@@ -243,7 +311,12 @@ export default function GameCanvas() {
         </p>
       </div>
 
-      <Hud snapshot={snapshot} />
+      <Hud
+        snapshot={snapshot}
+        inventoryHints={snapshot.inventoryHints}
+        inventoryTimeBoosts={snapshot.inventoryTimeBoosts}
+        inventorySkipTokens={snapshot.inventorySkipTokens}
+      />
     </div>
   );
 }

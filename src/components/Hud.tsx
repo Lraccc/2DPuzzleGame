@@ -45,7 +45,32 @@ function WordChip({ word }: { word: WordStatus }) {
   );
 }
 
-export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
+/**
+ * Inventory counts for the timed-quiz reward system (speed-bonus earns /
+ * Gift Box grants these; QuestionModal spends them). Separate from
+ * `hintsSpent` above, which tracks the pre-existing per-word hint budget.
+ *
+ * Plain, optional props rather than being read straight off `snapshot`
+ * inside this component, so a caller that has not wired them up (or a test
+ * rendering `Hud` in isolation) still compiles and renders inertly at 0.
+ * `GameCanvas` sources the real counts from `snapshot.inventoryHints` /
+ * `inventoryTimeBoosts` / `inventorySkipTokens`.
+ */
+export interface HudInventoryProps {
+  /** Count of unused Hint items in inventory (earned via speed bonus / Gift Box). */
+  inventoryHints?: number;
+  /** Count of unused Time Boost items in inventory (+5s each when activated). */
+  inventoryTimeBoosts?: number;
+  /** Count of unused Skip Token items in inventory. */
+  inventorySkipTokens?: number;
+}
+
+export default function Hud({
+  snapshot,
+  inventoryHints = 0,
+  inventoryTimeBoosts = 0,
+  inventorySkipTokens = 0,
+}: { snapshot: GameSnapshot } & HudInventoryProps) {
   const { words, level, levelName, wordsFound, wordsTotal, solvedCount } = snapshot;
   const { objectsRemaining, objectsTotal } = snapshot;
   const cleared = objectsTotal - objectsRemaining;
@@ -88,9 +113,14 @@ export default function Hud({ snapshot }: { snapshot: GameSnapshot }) {
         <Stat label="Solved" value={`${solvedCount}/${wordsTotal}`} />
         <Stat label="Uncovered" value={`${wordsFound}/${wordsTotal}`} />
       </div>
-      <div className="grid grid-cols-2 gap-2 mb-4">
+      <div className="grid grid-cols-2 gap-2 mb-2">
         <Stat label="Gates" value={`${cleared}/${objectsTotal}`} />
         <Stat label="Hints used" value={String(snapshot.hintsSpent)} />
+      </div>
+      <div className="grid grid-cols-3 gap-2 mb-4">
+        <Stat label="Hints" value={String(inventoryHints)} />
+        <Stat label="Time Boosts" value={String(inventoryTimeBoosts)} />
+        <Stat label="Skip Tokens" value={String(inventorySkipTokens)} />
       </div>
 
       <div className="space-y-3 max-h-72 overflow-y-auto pr-1">

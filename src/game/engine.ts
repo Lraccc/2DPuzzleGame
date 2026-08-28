@@ -27,6 +27,10 @@ import {
 import { Player } from "./player";
 import { tileAt, walkableList } from "./terrain";
 import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues } from "./words";
+import { recordBadgeTier, storedBadgeTier, type BadgeTier } from "./progress";
+import { QuizState, type InventoryReward, type SpeedBonusReward } from "./quiz";
+
+export type { BadgeTier, InventoryReward, SpeedBonusReward };
 
 export interface WordStatus {
   /** Index into PUZZLES. The answer text is withheld until it is solved. */
@@ -97,6 +101,21 @@ export interface GameSnapshot {
   lastFound: string | null;
   /** Non-null while a question is open; the simulation is suspended. */
   question: QuestionPrompt | null;
+  /**
+   * True right after a correct, fast answer, before the player has picked +1
+   * Hint vs +1 Time Boost. `question` stays the just-solved word until they do.
+   */
+  speedBonusPending: boolean;
+  /** Unused inventory items held this run. Earned via speed bonus (Hints/Time Boosts) or Gift Box (all three); zeroed by reset(). */
+  inventoryHints: number;
+  inventoryTimeBoosts: number;
+  inventorySkipTokens: number;
+  /** Every inventory item activated this run, across all three kinds. Drives the Silver badge check. */
+  inventoryItemsUsed: number;
+  /** This run's badge tier, computed the instant `finished` becomes true. Null until then; never set on a cheated run. */
+  runBadgeTier: BadgeTier | null;
+  /** Highest badge tier ever achieved, persisted across sessions (src/game/progress.ts). Never downgraded. */
+  bestBadgeTier: BadgeTier;
   /** True once the cheat has been unlocked: every tile is walkable. */
   cheat: boolean;
   /** True while the cheat password prompt is open; the simulation is suspended. */
@@ -148,12 +167,27 @@ export class GameEngine {
   /** Puzzle index -> letters bought. Kept when walking away and coming back. */
   private hints = new Map<number, number>();
   private hintsSpent = 0;
+  /** Puzzle index -> letters revealed via the inventory Hint item. Separate from `hints` above: no score penalty and no per-word budget cap. */
+  private inventoryHintReveals = new Map<number, number>();
 
   private score = 0;
   private streak = 0;
   private bestStreak = 0;
   private stageCleared: number | null = null;
   private finished = false;
+
+  /**
+   * The engine's own simulation clock, in ms. Advances by exactly `TICK_MS`
+   * per fixed-timestep tick -- see `tick()` -- never by `Date.now()` or wall
+   * time directly, which is what lets `advanceTicks()` below drive question
+   * timeouts and the lockout deterministically from a headless script.
+   */
+  private simTimeMs = 0;
+  private readonly quiz = new QuizState();
+  /** True while the speed-bonus reward choice is showing for the just-solved `pending` question. */
+  private speedBonusPending = false;
+  private runBadgeTier: BadgeTier | null = null;
+  private bestBadgeTier: BadgeTier = storedBadgeTier();
   private notice: string | null = null;
   private noticeSeq = 0;
   private showMap = true;
@@ -384,15 +418,23 @@ export class GameEngine {
 
   /**
    * Submit an answer to the open question.
+   *
+   * Refuses while a full lockout is in effect or while a speed-bonus reward
+   * choice is pending -- both freeze every interaction with the question
+   * until they resolve on their own.
+   *
    * @returns true if it was accepted, which unlocks that word's tiles.
    */
   answerQuestion(value: string): boolean {
     if (this.pending === null) return false;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
     const index = this.pending;
     if (!this.puzzles.answer(index, value)) {
       this.attempts++;
       this.lastWrong = value;
       this.streak = 0;
+      this.quiz.markWrong();
       this.audio.wrongAnswer();
       this.dirty = true;
       return false;
@@ -400,6 +442,8 @@ export class GameEngine {
 
     // Clean solves are worth more, and a run of them compounds. Hints are
     // charged for so they stay a real decision rather than a free reveal.
+    // (Only the per-word `hints` budget counts here -- inventory hints are a
+    // separate, unpenalised pool; see `useInventoryHint`.)
     const hintsUsed = this.hints.get(index) ?? 0;
     const clean = this.attempts === 0 && hintsUsed === 0;
     if (clean) {
@@ -413,12 +457,130 @@ export class GameEngine {
       100 + (clean ? 50 + 25 * (this.streak - 1) : 0) - 20 * this.attempts - 40 * hintsUsed,
     );
 
+    // Ask before clearing the timer -- once cleared there is no window left
+    // to measure "more than half the time remaining" against.
+    const earnsSpeedBonus = this.quiz.qualifiesForSpeedBonus(this.simTimeMs);
+    this.quiz.clearTimer();
+    this.attempts = 0;
+    this.lastWrong = null;
+    if (earnsSpeedBonus) {
+      // `pending` stays set: the question is solved, but stays open on the
+      // just-solved word until the player picks a reward via
+      // `chooseSpeedBonus`, which is what actually clears it.
+      this.speedBonusPending = true;
+    } else {
+      this.pending = null;
+    }
+    this.checkStageCleared();
+    this.dirty = true;
+    return true;
+  }
+
+  /**
+   * Pick the speed-bonus reward after a correct, fast answer.
+   * A no-op unless `speedBonusPending` is actually true.
+   */
+  chooseSpeedBonus(reward: SpeedBonusReward) {
+    if (!this.speedBonusPending) return;
+    this.quiz.grantSpeedBonus(reward);
+    this.speedBonusPending = false;
+    this.pending = null;
+    this.dirty = true;
+  }
+
+  /**
+   * Spend one inventory Hint on the open question.
+   *
+   * Reveals a hint letter through the same mechanism as the existing
+   * per-word `takeHint()`, but draws from the inventory pool instead of the
+   * per-word budget and costs no score penalty -- it was already paid for by
+   * earning it. The per-word hint system is untouched.
+   *
+   * @returns false if none are left, no question is open, or the question is
+   * locked out / awaiting a speed-bonus choice.
+   */
+  useInventoryHint(): boolean {
+    if (this.pending === null) return false;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
+    const puzzle = PUZZLES[this.pending];
+    const perWord = this.hints.get(this.pending) ?? 0;
+    const fromInventory = this.inventoryHintReveals.get(this.pending) ?? 0;
+    if (perWord + fromInventory >= puzzle.text.length) return false;
+    if (!this.quiz.useHint()) return false;
+    this.inventoryHintReveals.set(this.pending, fromInventory + 1);
+    this.dirty = true;
+    return true;
+  }
+
+  /**
+   * Spend one Time Boost, adding to the open question's remaining time.
+   * @returns false if none are left or the question can't be interacted with.
+   */
+  useTimeBoost(): boolean {
+    if (this.pending === null) return false;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
+    if (!this.quiz.useTimeBoost()) return false;
+    this.dirty = true;
+    return true;
+  }
+
+  /**
+   * Spend one Skip Token: solves the open question without a correct
+   * submission, bypassing the accept-list check entirely. Treated like an
+   * existing hinted solve -- no clean-solve/streak bonus -- but is not a
+   * wrong answer, so it never breaks the flawless/Gold-badge flag.
+   *
+   * @returns false if none are left or the question can't be interacted with.
+   */
+  useSkipToken(): boolean {
+    if (this.pending === null) return false;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
+    if (!this.quiz.useSkipToken()) return false;
+
+    const index = this.pending;
+    this.puzzles.forceSolve(index);
+    const hintsUsed = this.hints.get(index) ?? 0;
+    // Never a clean solve -- the player did not actually answer it.
+    this.streak = 0;
+    this.score += Math.max(10, 100 - 20 * this.attempts - 40 * hintsUsed);
+
+    this.quiz.clearTimer();
     this.pending = null;
     this.attempts = 0;
     this.lastWrong = null;
     this.checkStageCleared();
     this.dirty = true;
     return true;
+  }
+
+  /**
+   * Claim the Gift Box reward shown after clearing region 1 or region 2.
+   * Refuses on the final region's completion -- there is no Gift Box there.
+   */
+  claimGift(choice: InventoryReward): boolean {
+    if (this.stageCleared === null) return false;
+    if (this.stageCleared === LEVELS[LEVELS.length - 1].id) return false;
+    this.quiz.grantGift(choice);
+    this.dirty = true;
+    return true;
+  }
+
+  /**
+   * The open question's remaining time in ms, or null if none is running.
+   * A plain read, not a push: computed fresh from the sim clock every call,
+   * safe to poll from a component's own rAF loop without disturbing the
+   * engine's dirty-snapshot model. See AGENT_SPEC.md's timer note.
+   */
+  getQuestionRemainingMs(): number | null {
+    return this.quiz.remainingMs(this.simTimeMs);
+  }
+
+  /** The remaining full-lockout time in ms, or null when not locked out. Same poll-only contract as above. */
+  getLockoutRemainingMs(): number | null {
+    return this.quiz.lockoutRemainingMs(this.simTimeMs);
   }
 
   /** Every word in a stage solved? */
@@ -447,8 +609,22 @@ export class GameEngine {
     if (!this.finished && this.isStageComplete(last.id)) {
       this.finished = true;
       this.stageCleared = last.id;
+      this.finishRun();
       this.dirty = true;
     }
+  }
+
+  /**
+   * Compute and persist this run's badge tier, the instant `finished` flips
+   * true -- from either a genuine clear (above) or the cheat's arrival check
+   * (below). Skipped entirely under the cheat: it lets `finished` become true
+   * with zero words solved and no wrong answers or timeouts ever possible, so
+   * without this guard a cheated run would trivially mint a Gold badge.
+   */
+  private finishRun() {
+    if (this.cheat) return;
+    this.runBadgeTier = this.quiz.badgeTier(true);
+    this.bestBadgeTier = recordBadgeTier(this.runBadgeTier);
   }
 
   /**
@@ -466,6 +642,7 @@ export class GameEngine {
     if (col !== PRINCESS_TILE[0] || row !== PRINCESS_TILE[1]) return;
     this.finished = true;
     this.stageCleared = LEVELS[LEVELS.length - 1].id;
+    this.finishRun();
     this.dirty = true;
   }
 
@@ -498,6 +675,8 @@ export class GameEngine {
    */
   takeHint(): boolean {
     if (this.pending === null) return false;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
     const puzzle = PUZZLES[this.pending];
     const used = this.hints.get(this.pending) ?? 0;
     if (used >= hintBudget(puzzle.text.length)) return false;
@@ -507,12 +686,19 @@ export class GameEngine {
     return true;
   }
 
-  /** Walk away without answering. The tiles stay locked. */
+  /**
+   * Walk away without answering. The tiles stay locked.
+   * Blocked during a full lockout and while a speed-bonus choice is pending
+   * -- both freeze every interaction until they resolve on their own.
+   */
   dismissQuestion() {
     if (this.pending === null) return;
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return;
+    if (this.speedBonusPending) return;
     this.pending = null;
     this.attempts = 0;
     this.lastWrong = null;
+    this.quiz.clearTimer();
     this.input.clear();
     this.dirty = true;
   }
@@ -525,6 +711,8 @@ export class GameEngine {
    * to create. It is a convenience for revisiting, not a shortcut.
    */
   warpTo(levelId: number): boolean {
+    if (this.quiz.lockoutRemainingMs(this.simTimeMs) !== null) return false;
+    if (this.speedBonusPending) return false;
     const previous = LEVELS.find((l) => l.id === levelId - 1);
     if (previous && !this.isStageComplete(previous.id)) return false;
     const level = levelById(levelId);
@@ -546,6 +734,7 @@ export class GameEngine {
     this.lastWrong = null;
     this.hints.clear();
     this.hintsSpent = 0;
+    this.inventoryHintReveals.clear();
     this.score = 0;
     this.streak = 0;
     this.bestStreak = 0;
@@ -554,6 +743,11 @@ export class GameEngine {
     this.notice = null;
     this.cheat = false;
     this.cheatPrompt = false;
+    this.simTimeMs = 0;
+    this.quiz.reset();
+    this.speedBonusPending = false;
+    this.runBadgeTier = null;
+    this.bestBadgeTier = storedBadgeTier();
     this.setPaused(false);
     this.input.clear();
     this.dirty = true;
@@ -590,18 +784,84 @@ export class GameEngine {
     this.accumulator += Math.min(now - this.lastTime, 250);
     this.lastTime = now;
 
-    const suspended = this.paused || this.pending !== null || this.cheatPrompt;
     while (this.accumulator >= TICK_MS) {
-      if (!suspended) {
-        this.player.update(this.input.state, this.objects, this.onTouch, this.cheat);
-        if (this.cheat) this.checkArrival();
-      }
+      this.tick();
       this.accumulator -= TICK_MS;
     }
 
     this.render();
     if (this.dirty) this.emit();
   };
+
+  /**
+   * One fixed-timestep tick: advance the sim clock, resolve any question
+   * timeout or lockout expiry against it, then move the player if nothing is
+   * suspending the simulation.
+   *
+   * Suspension is recomputed every tick rather than once per `frame()` call,
+   * so a timeout that fires mid-frame (entering lockout) or a lockout that
+   * ends mid-frame takes effect on the very next tick within that same frame,
+   * not one rAF callback late.
+   */
+  private tick() {
+    this.simTimeMs += TICK_MS;
+    this.checkQuestionTimeout();
+    this.checkLockoutExpiry();
+
+    const suspended =
+      this.paused ||
+      this.pending !== null ||
+      this.cheatPrompt ||
+      this.quiz.lockoutRemainingMs(this.simTimeMs) !== null;
+    if (!suspended) {
+      this.player.update(this.input.state, this.objects, this.onTouch, this.cheat);
+      if (this.cheat) this.checkArrival();
+    }
+  }
+
+  /**
+   * Advance the simulation by exactly `ticks` fixed timesteps, bypassing
+   * `requestAnimationFrame` and rendering entirely.
+   *
+   * This is the seam the design calls for so a headless script can exercise
+   * "the countdown reaches zero" and "the 60s lockout ends" deterministically
+   * -- by advancing the engine's own simulation clock a known number of
+   * ticks -- instead of sleeping for real seconds. `frame()` above is just a
+   * real-time wrapper around the same per-tick logic; production play always
+   * goes through it, never through this method.
+   */
+  advanceTicks(ticks: number) {
+    for (let i = 0; i < ticks; i++) this.tick();
+    if (this.dirty) this.emit();
+  }
+
+  /**
+   * Timeout: the open question's countdown reached zero. Counts as a wrong
+   * answer -- the same `attempts`/streak effect a rejected submission has, so
+   * the eventual solve's score already reflects it via `attempts` -- and
+   * opens the full lockout.
+   */
+  private checkQuestionTimeout() {
+    if (this.pending === null) return;
+    if (!this.quiz.isExpired(this.simTimeMs)) return;
+    this.attempts++;
+    this.lastWrong = null;
+    this.streak = 0;
+    this.quiz.markWrong();
+    this.quiz.enterLockout(this.simTimeMs);
+    this.input.clear();
+    this.dirty = true;
+  }
+
+  /** Lockout over: reopen the same question with a fresh, full-length timer. */
+  private checkLockoutExpiry() {
+    if (!this.quiz.isLockoutExpired(this.simTimeMs)) return;
+    this.quiz.exitLockout();
+    if (this.pending !== null) {
+      this.quiz.startTimer(PUZZLES[this.pending].level, this.simTimeMs);
+    }
+    this.dirty = true;
+  }
 
   /**
    * What happens when the player walks into a gate.
@@ -664,6 +924,7 @@ export class GameEngine {
         this.attempts = 0;
         this.lastWrong = null;
         this.input.clear();
+        this.quiz.startTimer(puzzle.level, this.simTimeMs);
         this.dirty = true;
       }
     }
@@ -874,6 +1135,11 @@ export class GameEngine {
 
     const pending = this.pending === null ? null : PUZZLES[this.pending];
     const hintsUsed = this.pending === null ? 0 : this.hints.get(this.pending) ?? 0;
+    // Inventory hint reveals stack with per-word ones for what the pattern
+    // shows, but stay out of `hintsUsed`/`hintsLeft` -- those still describe
+    // only the per-word budget, per the "keep it completely separate" rule.
+    const inventoryHintsUsed =
+      this.pending === null ? 0 : this.inventoryHintReveals.get(this.pending) ?? 0;
 
     this.onSnapshot({
       status: this.status,
@@ -918,11 +1184,18 @@ export class GameEngine {
             level: pending.level,
             attempts: this.attempts,
             lastWrong: this.lastWrong,
-            pattern: this.patternFor(pending, hintsUsed),
+            pattern: this.patternFor(pending, hintsUsed + inventoryHintsUsed),
             hintsUsed,
             hintsLeft: hintBudget(pending.text.length) - hintsUsed,
           }
         : null,
+      speedBonusPending: this.speedBonusPending,
+      inventoryHints: this.quiz.hints,
+      inventoryTimeBoosts: this.quiz.timeBoosts,
+      inventorySkipTokens: this.quiz.skipTokens,
+      inventoryItemsUsed: this.quiz.inventoryItemsUsed,
+      runBadgeTier: this.runBadgeTier,
+      bestBadgeTier: this.bestBadgeTier,
       cheat: this.cheat,
       cheatPrompt: this.cheatPrompt,
       revealSeq: this.revealSeq,
@@ -961,6 +1234,13 @@ export const emptySnapshot = (): GameSnapshot => ({
   words: [],
   lastFound: null,
   question: null,
+  speedBonusPending: false,
+  inventoryHints: 0,
+  inventoryTimeBoosts: 0,
+  inventorySkipTokens: 0,
+  inventoryItemsUsed: 0,
+  runBadgeTier: null,
+  bestBadgeTier: storedBadgeTier(),
   cheat: false,
   cheatPrompt: false,
   revealSeq: 0,

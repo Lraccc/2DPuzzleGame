@@ -23,8 +23,15 @@ continuous route. (In the Java these are marked `//sumpay` — Cebuano for
 "connection".) 302 gates + 1 pickup = **303 objects**, and every letter cell is
 covered by exactly one of them.
 
-There are no enemies and no timer. Progress runs through three stages: finish
-every word of one and the sealed door onward opens.
+There are no enemies. Progress runs through three stages: finish every word of
+one and the sealed door onward opens.
+
+Each open question now runs against a **per-region countdown** — see
+§10 for the full timed-quiz system (timer, lockout, inventory, Gift Boxes,
+badges). This is a deliberate, later override of an earlier decision: this
+section used to read "There are no enemies and no timer," and that was true
+for the base game described above. Everything in §1-§9 is otherwise unchanged
+by it.
 
 ### The corridor is the map
 
@@ -449,12 +456,14 @@ src/game/          plain TypeScript, no React imports anywhere
   player.ts        movement, sprite cycle, cornering assist
   clues.ts         AUTHORED clue text, keyed by word id
   words.ts         WordTracker (uncovered cells) + PuzzleState (solved words)
+  quiz.ts          QuizState: timer/lockout/inventory/badge rules -- see §10
+  progress.ts      badge-tier persistence (localStorage), mirrors audio.ts
   levels.ts        the three regions and their spawns
   input.ts         keyboard + touch -> {up,down,left,right}
   engine.ts        GameEngine: fixed-timestep loop, render, gating, snapshots
   data/            GENERATED -- do not edit by hand
 src/components/    React: GameCanvas (owns the engine), QuestionModal, Hud,
-                   LevelSelect, TouchControls
+                   StageCleared, BadgeCase, LevelSelect, TouchControls
 src/app/           page.tsx renders <GameCanvas/>
 ```
 
@@ -511,3 +520,158 @@ column below you switches to the open-ring slab. Hold `S` again and those six
 tiles clear one at a time, spelling `S T R I N G` on bright flagstone. Keep
 walking east and GATEWAY asks its own question; past its Y you hit a wall,
 because GAMEENGINE has to be reached the long way round.
+
+---
+
+## 10. Timed quiz maps, inventory and badges
+
+Layered on top of everything above without changing any of it: the same
+questions, the same accept lists, the same score/streak formula. Difficulty
+changes **only** via how long you get to answer.
+
+### The countdown
+
+Each region has its own fixed duration, opened the instant its question does
+(`GameEngine.onTouch`, same place `pending` gets set):
+
+| Region | Name | Countdown |
+| ------ | ---- | --------- |
+| 1 | The Crystal Vault | 30s |
+| 2 | The Ember Wastes | 20s |
+| 3 | The Overgrowth | 10s |
+
+**The clock is simulation time, never `Date.now()`.** `GameEngine` keeps a
+`simTimeMs` accumulator advanced by exactly `TICK_MS` per fixed-timestep tick
+(`tick()`, the same method `frame()`'s accumulator loop calls every real
+frame) — the same clock source cornering and collision already rely on for
+determinism. `QuizState` (quiz.ts) stores every deadline as an absolute mark
+on that clock, never a wall-clock timestamp, which is what lets
+`scripts/verify-gameplay.ts` drive a timeout and a full lockout deterministically
+by calling `GameEngine.advanceTicks(n)` — a seam that just runs `tick()` `n`
+times without `requestAnimationFrame` or a real delay — instead of sleeping
+for real seconds.
+
+For on-screen display, `GameEngine.getQuestionRemainingMs()` and
+`getLockoutRemainingMs()` are plain reads (never pushed, never touch `dirty`)
+that `QuestionModal` polls on its own `requestAnimationFrame` loop. The
+engine's own `tick()` independently checks the same deadlines every tick to
+decide when to actually fire timeout/lockout logic and push a real snapshot.
+Never poll a snapshot field for the countdown number — there isn't one, on
+purpose, or the engine would be pushing 60 snapshots a second just to update
+a clock face.
+
+### Timeout: full lockout
+
+When a question's countdown reaches zero (`checkQuestionTimeout`, called from
+`tick()` before movement each tick):
+
+1. It counts as a wrong answer: `attempts++`, streak reset — the exact same
+   effect a rejected submission has. There is no separate score penalty to
+   apply at this moment either, for the same reason a wrong guess has none:
+   the `-20 * attempts` term only bites when the word is finally solved.
+2. The whole simulation freezes. `QuizState.enterLockout` starts a 60s
+   lockout clock; `tick()`'s `suspended` check now also asks
+   `quiz.lockoutRemainingMs(...) !== null`, so movement stops even though
+   `pending` alone already would (a question is always open when a lockout
+   starts). Every other question interaction — `answerQuestion`, `takeHint`,
+   `dismissQuestion`, the three inventory `use*` methods, `warpTo` — refuses
+   outright while locked out.
+3. After 60s, `checkLockoutExpiry` lifts the lockout and calls
+   `quiz.startTimer` again for the **same** `pending` index — it never
+   changes, never gets skipped, never auto-fails the region. The player gets
+   another full-length attempt at the identical question.
+
+`QuestionModal` renders this as a blocking "Time's Up" overlay in place of
+the answer form, driven by `getLockoutRemainingMs()` alone.
+
+### Speed bonus
+
+Answering correctly with **more than 50%** of that question's original time
+budget still on the clock (`QuizState.qualifiesForSpeedBonus`, checked in
+`answerQuestion` before the timer is cleared) offers a reward. The solve
+itself completes immediately — score, streak, tile unlock, `checkStageCleared`
+all happen right away — but `pending` is deliberately **not** cleared yet:
+`speedBonusPending` goes true, and the question stays open on the just-solved
+word with the answer form swapped for a two-button choice (+1 Hint vs. +1 Time
+Boost). `chooseSpeedBonus(reward)` is what actually closes it. Every other
+interaction with that question (`answerQuestion`, `dismissQuestion`, the
+inventory `use*` methods) refuses while a choice is pending, same as during a
+lockout.
+
+### Inventory
+
+Three pools, held in `QuizState` (engine instance state — zeroed by
+`reset()`/Restart, not persisted across a reload, exactly like score/streak):
+
+| Item | Activated via | Effect |
+| ---- | -------------- | ------ |
+| Hint | `useInventoryHint()` | Reveals the next hint letter through the same reveal mechanism as the built-in per-word hint (`patternFor` sums both pools), but from a separate `inventoryHintReveals` map and **no score penalty** — it was already paid for. The built-in per-word `hints` map, its `hintBudget()` cap, and its `-40`-per-hint score cost are completely untouched. |
+| Time Boost | `useTimeBoost()` | `+5000ms` (`TIME_BOOST_MS`) to the open question's deadline. |
+| Skip Token | `useSkipToken()` | `PuzzleState.forceSolve()` marks the word solved without checking the accept list. Scored like a hinted solve (no clean-solve/streak bonus) but is not a wrong answer, so it never breaks flawless. |
+
+Every activation of any of the three increments one shared
+`inventoryItemsUsed` counter — the number the Silver badge checks — regardless
+of which pool it came from. **Earning** an item (a speed bonus choice or a
+Gift Box) never touches that counter; only spending one does.
+
+### Gift Box
+
+The moment `checkStageCleared` removes the door out of region 1 or region 2
+(never region 3 — `claimGift` explicitly refuses on the final stage's id),
+`StageCleared` offers three choices; `GameEngine.claimGift(choice)` grants
+exactly one: `+2` Hints, `+2` Time Boosts, or `+1` Skip Token
+(`GIFT_BOX_HINTS`/`GIFT_BOX_TIME_BOOSTS`/`GIFT_BOX_SKIP_TOKENS`).
+
+### Badges
+
+On the existing `finished` flag (region 3 complete, or the cheat's arrival
+check — see §1's "access mechanic" note above), `GameEngine.finishRun()`
+computes a tier from this playthrough and persists the best one ever seen:
+
+- **Bronze (1)** — `finished === true`. Always at least this.
+- **Silver (2)** — Bronze **and** `inventoryItemsUsed === 0` for the whole
+  run. The built-in per-word hints are a separate system and do not count.
+- **Gold (3)** — Bronze **and flawless**: an explicit boolean, set false the
+  instant any wrong answer or timeout ever occurs (`QuizState.markWrong()`),
+  never reset until `reset()`. Spending inventory items does not break it —
+  the spec is specifically "no wrong/timed-out answers."
+
+Silver and Gold are independent add-on conditions, not a strict ladder: the
+tier awarded is the *highest* one whose condition holds
+(`QuizState.badgeTier`), so a flawless run that also happened to spend
+inventory is still Gold, not "Gold and Silver."
+
+**A cheated finish never earns or persists a badge.** `finishRun()` returns
+immediately under `this.cheat` — the cheat's arrival check can set `finished`
+true with zero words solved and zero chances to ever answer wrong, so without
+this guard every cheated run would trivially mint Gold.
+
+The highest tier ever achieved persists in `localStorage` (`src/game/progress.ts`,
+key `crossword-adventure:badge-tier`) following the exact pattern audio.ts
+already uses for mute: SSR-safe `typeof window === "undefined"` guard,
+try/catch for private-mode, and — the one rule specific to this value —
+`recordBadgeTier` never lets a new result lower what is already stored.
+`BadgeCase` (new component, opened from a toolbar button next to
+Pause/Restart/Mute) shows all three tiers, locked or unlocked, purely from
+that persisted number; it reads no engine state and suspends nothing, so it
+is safe to open at any time, mid-run or from the title screen.
+
+### What `npm run verify` proves here, and what it cannot
+
+Headlessly: a region-1 timeout firing after the full 30s of simulated ticks,
+the resulting lockout blocking every interaction (including movement, checked
+by reading the player's world position — there is no public accessor for it,
+only a whitebox test read) until it lifts and the same question reopens with
+a fresh timer; the speed-bonus choice flow end to end; all three inventory
+items being spent (with a real score/pattern check, not just the return
+value); Gift Box grants; the badge-tier priority rules; and persistence never
+downgrading a stored tier. This is done by driving the real `GameEngine`
+directly — its constructor and every method exercised never touch the canvas
+or `requestAnimationFrame`, only `start()`/`resize()`/`render()` do — advancing
+time with `advanceTicks()` and writing straight into `engine.input.state`
+instead of dispatching real key events.
+
+**Not** exercised headlessly, because they are visual-only: the countdown
+bar's color/pulse in its last 5 seconds, the "Time's Up" overlay's appearance,
+the Gift Box and badge-tier screens' layout, and the Badge Case's
+locked/unlocked visual treatment. Check those by hand in a browser.

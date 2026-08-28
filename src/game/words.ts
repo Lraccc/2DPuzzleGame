@@ -153,6 +153,18 @@ export class PuzzleState {
     return true;
   }
 
+  /**
+   * Mark a word solved without checking its accept list.
+   *
+   * Backs the Skip Token inventory item: the player gets the same unlock a
+   * correct answer would give, without having submitted one. Kept separate
+   * from `answer()` rather than adding a bypass flag to it, so the normal
+   * "did they actually get it right" path can never be accidentally skipped.
+   */
+  forceSolve(index: number) {
+    this.solved.add(index);
+  }
+
   reset() {
     this.solved.clear();
   }
