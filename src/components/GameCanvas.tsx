@@ -288,12 +288,17 @@ export default function GameCanvas() {
               Restart
             </button>
             {/* No status/started gate, matching Mute: a passive view, safe to
-                open from the title screen or mid-run alike. */}
+                open from the title screen or mid-run alike. Disabled while a
+                question is open, though -- QuestionModal's own Escape
+                listener fires on `inQuestion` regardless of what else is
+                mounted, so letting BadgeCase open at the same time would make
+                closing it (Escape) also silently dismiss the open question. */}
             <button
               type="button"
+              disabled={!!snapshot.question}
               onClick={handleOpenBadgeCase}
               title="View earned badges"
-              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted"
+              className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground hover:border-muted disabled:opacity-40"
             >
               🏅 Badges
             </button>

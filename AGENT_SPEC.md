@@ -624,8 +624,10 @@ exactly one: `+2` Hints, `+2` Time Boosts, or `+1` Skip Token
 
 ### Badges
 
-On the existing `finished` flag (region 3 complete, or the cheat's arrival
-check — see §1's "access mechanic" note above), `GameEngine.finishRun()`
+On the existing `finished` flag (region 3 complete, or `checkArrival()` —
+the separate debug-cheat mechanic's own check, which also sets `finished`
+once the player reaches the princess tile; that cheat predates this feature
+and is not otherwise documented in this spec), `GameEngine.finishRun()`
 computes a tier from this playthrough and persists the best one ever seen:
 
 - **Bronze (1)** — `finished === true`. Always at least this.

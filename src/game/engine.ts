@@ -466,12 +466,15 @@ export class GameEngine {
     if (earnsSpeedBonus) {
       // `pending` stays set: the question is solved, but stays open on the
       // just-solved word until the player picks a reward via
-      // `chooseSpeedBonus`, which is what actually clears it.
+      // `chooseSpeedBonus`, which is what actually clears it. Stage-clear is
+      // deferred to that method too -- firing it here would pop the Gift Box
+      // on top of (and hiding) the still-open reward choice when the solved
+      // word was also a region's last one.
       this.speedBonusPending = true;
     } else {
       this.pending = null;
+      this.checkStageCleared();
     }
-    this.checkStageCleared();
     this.dirty = true;
     return true;
   }
@@ -485,6 +488,7 @@ export class GameEngine {
     this.quiz.grantSpeedBonus(reward);
     this.speedBonusPending = false;
     this.pending = null;
+    this.checkStageCleared();
     this.dirty = true;
   }
 
@@ -506,7 +510,12 @@ export class GameEngine {
     const puzzle = PUZZLES[this.pending];
     const perWord = this.hints.get(this.pending) ?? 0;
     const fromInventory = this.inventoryHintReveals.get(this.pending) ?? 0;
-    if (perWord + fromInventory >= puzzle.text.length) return false;
+    // Bound by cells still covered by a gate, not the word's full length --
+    // crossings can pre-free some of its cells (see `patternFor`), and those
+    // never draw against any hint budget, so counting them here would let an
+    // inventory Hint be spent for a cell that is already shown.
+    const hintable = puzzle.cells.filter(([col, row]) => this.objects.has(keyOf(col, row))).length;
+    if (perWord + fromInventory >= hintable) return false;
     if (!this.quiz.useHint()) return false;
     this.inventoryHintReveals.set(this.pending, fromInventory + 1);
     this.dirty = true;
@@ -812,6 +821,7 @@ export class GameEngine {
       this.paused ||
       this.pending !== null ||
       this.cheatPrompt ||
+      this.stageCleared !== null ||
       this.quiz.lockoutRemainingMs(this.simTimeMs) !== null;
     if (!suspended) {
       this.player.update(this.input.state, this.objects, this.onTouch, this.cheat);
