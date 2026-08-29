@@ -62,7 +62,9 @@ const BADGE_INFO: Record<BadgeTier, { name: string; blurb: string }> = {
  *    Boosts / +1 Skip Token) above the Continue button.
  *  - Region 3 / final clear (`isFinal` true): if `runBadgeTier` is given,
  *    shows the badge tier this run earned plus the best-ever tier, above the
- *    existing "Go to her" button.
+ *    "Claim badge" button. The player is already standing with the princess
+ *    by the time this fires, so the copy and button read as arrival, not
+ *    a trip still ahead.
  * Both additions are optional and inert when omitted, so this still renders
  * exactly as before wherever it isn't (yet) wired up to reward/badge state.
  */
@@ -110,7 +112,13 @@ export default function StageCleared({
   };
 
   const primaryDisabled = showGiftBox && !selected;
-  const primaryLabel = isFinal ? "Go to her" : showGiftBox ? "Claim & continue" : "Continue";
+  const primaryLabel = isFinal
+    ? showBadge
+      ? "Claim badge"
+      : "Finish"
+    : showGiftBox
+      ? "Claim & continue"
+      : "Continue";
 
   return (
     <div
@@ -121,7 +129,7 @@ export default function StageCleared({
     >
       <div className="w-full max-w-sm rounded-lg border border-accent-dim bg-surface p-5 text-center shadow-2xl">
         <div className="text-[11px] uppercase tracking-wider text-muted mb-1">
-          {isFinal ? "The princess is free" : `Region ${stage.id} complete`}
+          {isFinal ? "The princess is saved" : `Region ${stage.id} complete`}
         </div>
         <h2 id="stage-cleared-title" className="text-lg font-semibold text-accent mb-2">
           {stage.name}
@@ -130,7 +138,7 @@ export default function StageCleared({
           {cheated
             ? `You walked through the walls and reached her — ${stage.solved} of ${stage.total} words actually solved. She is not going to ask how you got here.`
             : isFinal
-              ? `All ${stage.total} words solved, and nothing on the map is left sealed. The vines fall away — she is waiting at the end of the last corridor.`
+              ? `Congratulations — every word solved, every gate down, and the princess is free. Time to claim your badge.`
               : `All ${stage.total} words solved. The way ${direction} has opened.`}
         </p>
 

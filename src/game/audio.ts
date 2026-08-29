@@ -4,7 +4,8 @@
  * There are no sound files here for the same reason paint.ts ships no tile
  * images: mismatched assets are a liability, and the whole soundtrack costs
  * fewer bytes as code than a single second of MP3 would. Three looping themes,
- * one per region, plus the buzzer for a rejected answer.
+ * one per region, a victory fanfare for saving the princess, plus the buzzer
+ * for a rejected answer.
  *
  * Two rules this module has to respect:
  *
@@ -88,6 +89,26 @@ const THEMES: Record<number, Theme> = {
   },
 };
 
+/**
+ * The princess-saved fanfare. Overrides whichever regional theme was playing
+ * the instant the run finishes, and stays up until the player leaves the
+ * final StageCleared screen -- brighter and faster than any region theme so
+ * it reads as a reward rather than a fourth area.
+ */
+const VICTORY_THEME: Theme = {
+  bpm: 132,
+  leadWave: "square",
+  bassWave: "triangle",
+  lead: [
+    72, 76, 79, 84, 79, 76, 72, REST,
+    74, 77, 81, 86, 81, 77, 74, REST,
+  ],
+  bass: [
+    48, REST, 55, REST, 48, REST, 55, REST,
+    50, REST, 57, REST, 50, REST, 57, REST,
+  ],
+};
+
 /** How far ahead notes are queued, and how often the queue is topped up. */
 const SCHEDULE_AHEAD_S = 0.15;
 const LOOKAHEAD_MS = 25;
@@ -131,6 +152,7 @@ export class AudioManager {
   private playing = false;
 
   private level = 1;
+  private victory = false;
   private ducked = false;
   private muted = storedMuted();
   private disposed = false;
@@ -213,6 +235,18 @@ export class AudioManager {
   }
 
   /**
+   * Switch to the victory fanfare, or back to whatever regional theme
+   * `setLevel` has recorded. The engine turns this on the instant the run
+   * finishes and back off when the player leaves the final StageCleared
+   * screen (see `returnToTitle`).
+   */
+  setVictory(active: boolean) {
+    if (this.victory === active) return;
+    this.victory = active;
+    this.step = 0;
+  }
+
+  /**
    * Duck the music while a question is open or the game is paused.
    *
    * Ducking rather than stopping: cutting the loop dead every time the player
@@ -257,7 +291,7 @@ export class AudioManager {
   private readonly schedule = () => {
     const ctx = this.ctx;
     if (!ctx || !this.playing) return;
-    const theme = THEMES[this.level] ?? THEMES[1];
+    const theme = this.victory ? VICTORY_THEME : (THEMES[this.level] ?? THEMES[1]);
     const stepDur = 60 / theme.bpm / 2; // one eighth note
 
     // A tab that was backgrounded long enough leaves nextStepTime in the past,

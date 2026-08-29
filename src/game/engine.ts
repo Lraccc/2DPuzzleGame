@@ -631,6 +631,9 @@ export class GameEngine {
    * without this guard a cheated run would trivially mint a Gold badge.
    */
   private finishRun() {
+    // Fires for a cheated arrival too -- the princess is standing right there
+    // either way, and the fanfare is about that, not about how she was reached.
+    this.audio.setVictory(true);
     if (this.cheat) return;
     this.runBadgeTier = this.quiz.badgeTier(true);
     this.bestBadgeTier = recordBadgeTier(this.runBadgeTier);
@@ -660,6 +663,21 @@ export class GameEngine {
     if (this.stageCleared === null) return;
     this.stageCleared = null;
     this.dirty = true;
+  }
+
+  /**
+   * Leave the final StageCleared screen back to the title screen rather than
+   * dropping the player back into the map they just finished, with nothing
+   * left to solve. Reuses `reset()` for the run state, then puts `started`
+   * and `paused` back exactly how `start()` first left them so `begin()`
+   * works again on the next Start click, and cuts the victory fanfare that
+   * `finishRun()` turned on.
+   */
+  returnToTitle() {
+    this.reset();
+    this.started = false;
+    this.setPaused(true);
+    this.audio.setVictory(false);
   }
 
   toggleMap() {

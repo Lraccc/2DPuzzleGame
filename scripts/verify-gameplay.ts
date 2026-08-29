@@ -1078,6 +1078,56 @@ console.log("\ntimed quiz: a cheated finish never earns or persists a badge");
   check("the persisted best-ever tier is untouched", snapshot!.bestBadgeTier, 0);
 }
 
+// --------------------------------------------------------------------------
+console.log(
+  "\nreturnToTitle: leaving the final StageCleared screen resets the run and hands control back to the title screen",
+);
+{
+  fakeStorage.clear();
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engine.begin();
+  // Same whitebox nudge as the cheated-finish test above.
+  (engine as unknown as { status: string }).status = "ready";
+  engine.openCheatPrompt();
+  engine.submitCheat(CHEAT_CODE);
+
+  const internals = engine as unknown as {
+    player: Player;
+    checkArrival: () => void;
+    started: boolean;
+    paused: boolean;
+    audio: { victory: boolean };
+  };
+  internals.player.placeAt(PRINCESS_TILE[0], PRINCESS_TILE[1]);
+  internals.checkArrival();
+  engine.advanceTicks(0); // flush -- see the note in the Gift Box test above
+
+  assert("the run is reported finished", snapshot!.stageCleared === 3);
+  assert("the victory fanfare turns on when the princess is reached", internals.audio.victory);
+
+  engine.returnToTitle();
+  engine.advanceTicks(0);
+
+  assert("the StageCleared banner is gone", snapshot!.stageCleared === null);
+  check("score is back to zero", snapshot!.score, 0);
+  check(
+    "the player is back at region 1's spawn column",
+    tileCol(internals.player),
+    LEVELS[0].spawn[0],
+  );
+  check(
+    "the player is back at region 1's spawn row",
+    tileRow(internals.player),
+    LEVELS[0].spawn[1],
+  );
+  assert("the engine is no longer started, so begin() works again", !internals.started);
+  assert("the simulation sits paused behind the title screen", internals.paused);
+  assert("the victory fanfare is cut once the title screen is reached", !internals.audio.victory);
+}
+
 console.log(
   failures === 0 ? "\nAll gameplay checks passed.\n" : `\n${failures} check(s) FAILED.\n`,
 );

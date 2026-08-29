@@ -35,6 +35,7 @@ export default function GameCanvas() {
     snapshot.stageCleared === null
       ? null
       : (snapshot.stages.find((s) => s.id === snapshot.stageCleared) ?? null);
+  const clearedStageIsFinal = clearedStage !== null && clearedStage.id === snapshot.stages.length;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -84,9 +85,19 @@ export default function GameCanvas() {
     return () => clearTimeout(timer);
   }, [notice, noticeSeq]);
 
+  // The final region's clear is the one StageCleared screen that ends the
+  // run rather than handing control back to the same map, so leaving it
+  // returns to the title screen instead of just dismissing the banner.
   const handleAcknowledgeStage = useCallback(() => {
-    engineRef.current?.acknowledgeStage();
-  }, []);
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (clearedStageIsFinal) {
+      engine.returnToTitle();
+      setStarted(false);
+    } else {
+      engine.acknowledgeStage();
+    }
+  }, [clearedStageIsFinal]);
 
   const handleStart = useCallback(() => {
     setStarted(true);
@@ -211,7 +222,7 @@ export default function GameCanvas() {
               stage={clearedStage}
               score={snapshot.score}
               bestStreak={snapshot.bestStreak}
-              isFinal={clearedStage.id === snapshot.stages.length}
+              isFinal={clearedStageIsFinal}
               cheated={snapshot.cheat}
               onDismiss={handleAcknowledgeStage}
               onClaimGift={handleClaimGift}
