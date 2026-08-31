@@ -4,6 +4,7 @@ import { useState } from "react";
 import { EXIT_DIRECTION } from "@/game/levels";
 import type { StageStatus } from "@/game/engine";
 import type { BadgeTier } from "@/game/progress";
+import { formatDuration } from "@/lib/time";
 
 export type { BadgeTier };
 
@@ -78,6 +79,8 @@ export default function StageCleared({
   onClaimGift,
   runBadgeTier,
   bestBadgeTier,
+  timeMs,
+  bestTimeMs,
 }: {
   stage: StageStatus;
   score: number;
@@ -97,12 +100,26 @@ export default function StageCleared({
   runBadgeTier?: BadgeTier;
   /** Highest badge tier ever earned across sessions. Only shown alongside `runBadgeTier`. */
   bestBadgeTier?: BadgeTier;
+  /**
+   * Elapsed play time at the moment this banner went up (the run clock is
+   * frozen for as long as the banner stays open, so this is a plain value,
+   * not something that needs to tick on screen). Omit to hide the Time stat
+   * entirely, e.g. for a caller not yet wired up to it.
+   */
+  timeMs?: number | null;
+  /** Fastest finish ever recorded. Only shown -- alongside a "New best!" tag when this run matched or beat it -- when `isFinal` is true. */
+  bestTimeMs?: number | null;
 }) {
   const direction = EXIT_DIRECTION[stage.id];
   const [selected, setSelected] = useState<RewardChoice | null>(null);
 
   const showGiftBox = !isFinal && onClaimGift != null;
   const showBadge = isFinal && runBadgeTier != null;
+  // Cheat guarded explicitly rather than relying on `bestTimeMs` having gone
+  // unrecorded for it -- see `finishRun()`'s comment on why a cheated run
+  // never gets to set the record.
+  const isNewBestTime =
+    isFinal && !cheated && timeMs != null && bestTimeMs != null && timeMs <= bestTimeMs;
 
   const handlePrimaryAction = () => {
     if (showGiftBox && selected) {
@@ -152,6 +169,25 @@ export default function StageCleared({
             <div className="text-sm font-medium tabular-nums">{bestStreak}</div>
           </div>
         </div>
+
+        {timeMs != null && (
+          <div className="mb-4 rounded-md border border-border bg-background/50 px-3 py-2 text-left">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[11px] uppercase tracking-wider text-muted">
+                {isFinal ? "Time" : "Time so far"}
+              </span>
+              {isNewBestTime && (
+                <span className="text-[11px] font-semibold text-accent">New best!</span>
+              )}
+            </div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-sm font-medium tabular-nums">{formatDuration(timeMs)}</span>
+              {isFinal && bestTimeMs != null && (
+                <span className="text-xs text-muted">Best {formatDuration(bestTimeMs)}</span>
+              )}
+            </div>
+          </div>
+        )}
 
         {showBadge && runBadgeTier !== undefined && (
           <div className="mb-4 rounded-md border border-accent-dim bg-background/50 p-3 text-left">

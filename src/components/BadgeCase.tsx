@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { BadgeTier } from "./StageCleared";
+import { formatDuration } from "@/lib/time";
 
 interface TierInfo {
   tier: Exclude<BadgeTier, 0>;
@@ -65,10 +66,18 @@ const TIERS: readonly TierInfo[] = [
  */
 export default function BadgeCase({
   bestTier,
+  bestTimeMs,
   onClose,
 }: {
   /** Highest badge tier ever achieved, persisted across sessions: 0=none, 1=Bronze, 2=Silver, 3=Gold. */
   bestTier: BadgeTier;
+  /**
+   * Fastest finish ever recorded, in ms, persisted across sessions
+   * (src/game/progress.ts). Null if no non-cheated run has finished yet.
+   * Optional, defaulting to omitted, so a caller not wired up to it still
+   * renders exactly as before.
+   */
+  bestTimeMs?: number | null;
   onClose: () => void;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -109,6 +118,15 @@ export default function BadgeCase({
             ? "No badge earned yet. Finish all three regions to claim your first."
             : `Best earned so far: ${TIERS[bestTier - 1].name}.`}
         </p>
+
+        {bestTimeMs != null && (
+          <div className="mb-4 rounded-md border border-border bg-background/50 px-3 py-2">
+            <div className="text-[11px] uppercase tracking-wider text-muted">Fastest finish</div>
+            <div className="text-sm font-semibold tabular-nums text-accent">
+              {formatDuration(bestTimeMs)}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col gap-3 mb-4">
           {TIERS.map((info) => {

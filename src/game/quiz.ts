@@ -170,9 +170,16 @@ export class QuizState {
    * Silver and Gold are independent add-on criteria checked on top of it, so
    * the highest one whose condition holds wins -- a flawless run that also
    * happened to spend zero inventory items is Gold, not "Gold and Silver".
+   *
+   * `cheated` caps the result at Bronze. Under the cheat no question is ever
+   * asked, so `flawless` and `inventoryItemsUsed === 0` are both trivially
+   * true the entire run -- without the cap every cheated finish would mint a
+   * Gold it did not earn. Bronze itself is left alone: reaching the princess
+   * is still a real completion, cheated or not.
    */
-  badgeTier(finished: boolean): BadgeTier {
+  badgeTier(finished: boolean, cheated = false): BadgeTier {
     if (!finished) return 0;
+    if (cheated) return 1;
     if (this.flawless) return 3;
     if (this.inventoryItemsUsed === 0) return 2;
     return 1;

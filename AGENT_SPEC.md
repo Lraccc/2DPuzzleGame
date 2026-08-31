@@ -12,16 +12,61 @@ where they appear: **tile collision**, the **question mechanic**, and the
 
 ## 1. What the game is
 
-**A crossword-reveal maze.** A 50×50 tile world has ~39 words baked into it as
-letter tiles. **All 284 letter cells start hidden underneath "gate" objects**
+**A crossword-reveal maze.** A 50×50 tile world has ~66 words baked into it as
+letter tiles. **All 425 letter cells start hidden underneath "gate" objects**
 drawn on top of them. Walking into a gate asks you a clue for the word beneath
 it; answer correctly and that word's tiles unlock, then walking each one clears
 it and reveals the letter.
 
-A further 19 gates sit on non-letter cells, linking the lettered runs into one
-continuous route. (In the Java these are marked `//sumpay` — Cebuano for
-"connection".) 302 gates + 1 pickup = **303 objects**, and every letter cell is
-covered by exactly one of them.
+A further 32 gates sit on non-letter cells, linking the lettered runs into one
+continuous route. (In the Java the original 19 of these are marked `//sumpay` —
+Cebuano for "connection".) 456 gates + 1 pickup = **457 objects**, and every
+letter cell is covered by exactly one of them.
+
+**Vocabulary revision.** The original Java map's answers were programming
+jargon. The game's audience is a general 13-and-up player base, not
+necessarily programmers, so 17 of those answers were swapped for everyday
+words of the identical letter-count and crossing-letter pattern — see §7 for
+the full before/after list, across three rounds. The first targeted the
+clearest non-English jargon (GAMEENGINE→GREENHOUSE, ACCESSMODIFIER→
+UNDERSTANDABLE, ENCAPSULATION→UNDERSTANDING, SUBSTRING→CONSUMING,
+IDHERITANCE→IMAGINATIVE, ABTRACTION→ATTRACTION, CONSTRUCTOR→COMMUNICATE,
+CONST→CANDY). A second, broader pass then also replaced the core
+programming-vocabulary words that still had a plausible everyday reading but
+whose primary association is code (COMPILE→CAPTURE, EXECUTE→EXPLORE,
+EXECUTE→RESCUER, MODULE→MASTER, INTERFACE→ADVENTURE, INTERFACE→CELEBRATE — the
+two EXECUTEs and two INTERFACEs were different words at different positions,
+now four distinct words). A third pass, on user feedback that a few words
+still read as CS-flavoured even with general-purpose clues, replaced PROXY,
+INFER and NULLIFY too (→STORY, IMAGE, NATURAL). Words with a genuinely
+dominant everyday meaning (STRING, FUNCTION, OBJECT, CLASS, STATE, CYCLE,
+ASSIGN, STATIC, OVERLOAD, INHERITANCE, RANDOM, RECURRENCE, CLASSLESS) were
+left untouched.
+
+**Density passes.** Four rounds hand-carved 25 more words into scenery the
+Java never used, since large stretches of rock/ash/grass sat empty. The first
+pass added 13 words (2 in the Crystal Vault, 3 in the Ember Wastes, 8 in the
+Overgrowth). A second pass, specifically to fill remaining empty tiles in the
+Ember Wastes, added 6 more there (CHOCOLATE, OUCH, RAINBOW, PENGUIN, GEM,
+ICE). A third pass, again targeting the Ember Wastes' still-empty tiles, added
+4 more (SUNSET, WINTER, FOREST, TIGER). A fourth pass, on user feedback
+pointing at the specific pocket below CYCLE and beside OUCH (between RESCUER's
+and CHOCOLATE's corridors), added 2 more there (SIDE, DESERT). See §7.
+
+**A bug the density passes introduced, and fixed:** the connector carved to
+reach CHOCOLATE's cluster (from the region 2→3 link floor at (25,30)) combined
+with OUCH's cell at (22,33) happening to touch a pre-existing connector patch
+at (22,34) — both individually harmless — to form one continuous route from
+region 2's main body, through CHOCOLATE, onto the link corridor, and into
+region 3, entirely bypassing the sealed door at (23,30). The flood-fill
+reachability check in `verify` never caught it, because doors are objects, not
+terrain — a plain flood fill treats a door's tile as ordinary floor whether or
+not the door is currently sealed. Fixed by removing that one connector (severed
+CHOCOLATE from the link floor; it stays reachable via the OUCH/patch route,
+which never touched the far side of the door). §9 has a door-aware
+reachability check now, added specifically to catch this class of bug in the
+future — a "let's fill this empty scenery" edit anywhere near a door's link
+corridor is exactly the kind of change that can reopen it.
 
 There are no enemies. Progress runs through three stages: finish every word of
 one and the sealed door onward opens.
@@ -35,20 +80,21 @@ by it.
 
 ### The corridor is the map
 
-**Only 320 of the 2500 tiles can be walked on**: the 303 gate/letter cells, the
-three spawn tiles, and 14 tiles carved to join the regions. Everything else —
-wall, rock, ash, grass, crystal, lava — blocks.
+**Only 482 of the 2500 tiles can be walked on**: the 457 gate/letter cells, the
+three spawn tiles, 14 tiles carved to join the regions, and 8 ringing the
+princess's grove. Everything else — wall, rock, ash, grass, crystal, lava —
+blocks.
 
 This is deliberate and load-bearing. The corridor is one tile wide, so gates are
 the only way through it. If the surrounding ground were walkable the player
 could stroll around a locked word and never answer its question, and the entire
 question mechanic would be decorative. It also turns the map into a real maze:
-GATEWAY (row 8, cols 3–9) and GAMEENGINE (row 8, cols 12–21) are separated by
-wall at cols 10–11, so reaching GAMEENGINE means solving WIRELESS, then
-LANGUAGE, then AGENDA and coming at it from below.
+GATEWAY (col 8, rows 3–9) and GREENHOUSE (col 8, rows 12–21) are separated by
+wall at rows 10–11, so reaching GREENHOUSE means solving WIRELESS, then
+LANGUAGE, then AGENDA and coming at it from the east.
 
-`npm run extract` and `npm run verify` both flood-fill the walkable region from
-the stage 1 spawn and assert that every walkable tile, all 303 gates and all 41
+`npm run verify` flood-fills the walkable region from
+the stage 1 spawn and asserts that every walkable tile, all 457 gates and all 66
 answerable words are reachable. **If you edit the terrain, that assertion is what stops you from
 walling off part of the puzzle.**
 
@@ -68,7 +114,7 @@ unlocks; the tiles still disappear one per touch as the player walks them, which
 preserves the original's feel of eating through the gates. The HUD tracks both.
 
 A tile is unlocked when **any** word covering it is solved. Crossing letters are
-shared on purpose: solving STRING opens the G at (3,8) that GATEWAY also runs
+shared on purpose: solving STRING opens the G at (8,3) that GATEWAY also runs
 through, exactly as a crossword grid behaves — but GATEWAY stays locked until it
 is answered in its own right.
 
@@ -84,9 +130,9 @@ either of two sources:
 2. **The player spent a hint**, which fills the leftmost remaining blank.
 
 `hintBudget(length)` is `max(1, floor(length / 3))` — SEAL 1, STRING 2,
-GAMEENGINE 3, ACCESSMODIFIER 4. Deliberately under half the word: a hint should
+GREENHOUSE 3, UNDERSTANDABLE 4. Deliberately under half the word: a hint should
 narrow the field, not hand over the answer. `verify` asserts that bound holds
-for all 41.
+for all 66.
 
 Hints are **available the moment the question opens**, not unlocked by failing.
 Gating help behind three wrong guesses punishes a player for not knowing, which
@@ -96,22 +142,22 @@ the player walks away and returns; `reset()` clears them.
 
 The engine sends only `pattern` — the known letters and nulls — never the answer.
 
-**Not every gate is question-gated.** Of the 303:
+**Not every gate is question-gated.** Of the 457:
 
 | Gates | Behaviour |
 | ----- | --------- |
-| 269   | Covered by a curated word — locked until that word is answered |
-| 34    | Covered by no answerable word — free, clear on touch |
+| 410   | Covered by a curated word — locked until that word is answered |
+| 47    | Covered by no answerable word — free, clear on touch |
 
-Those 34 are what chain one word to the next: 19 belong to no word at all, and
+Those 47 are what chain one word to the next: 32 belong to no word at all, and
 15 belong only to accidental cross-reads. Without the free-connector rule they
 would be permanently impassable and the map would be cut into islands.
-`npm run verify` asserts the 269/34 split.
+`npm run verify` asserts the 410/47 split.
 
 ### What happened to the Java's access mechanic
 
 The original had one `Obj_EmptyTile` named `"Access"` at tile **(3, 3)** —
-directly below spawn, on the **S of STRING** — which granted 9999 charges, one
+directly east of spawn, on the **S of STRING** — which granted 9999 charges, one
 spent per gate cleared. Questions replace it entirely: `Player` has no `access`
 field. The object still exists so the starting tile is identifiable, but it
 behaves as an ordinary gate covering STRING's first letter, which makes the
@@ -121,20 +167,20 @@ player's first step down open the first question.
 
 | Stage | Name              | Region               | Scenery           | Words | Spawn    |
 | ----- | ----------------- | -------------------- | ----------------- | ----- | -------- |
-| 1     | The Crystal Vault | cols 0–24, rows 0–25 | rock + crystal    | 16    | (3, 2)   |
-| 2     | The Ember Wastes  | cols 25–49, rows 0–25| ash + lava        | 14    | (26, 9)  |
-| 3     | The Overgrowth    | all cols, rows 26–49 | grass             | 11    | (12, 30) |
+| 1     | The Crystal Vault | cols 0–25, rows 0–24 | rock + crystal    | 18    | (2, 3)   |
+| 2     | The Ember Wastes  | cols 0–25, rows 25–49| ash + lava        | 29    | (9, 26)  |
+| 3     | The Overgrowth    | cols 26–49, all rows | grass             | 19    | (30, 12) |
 
 The Java left these as three disconnected islands of corridor. This port
 **carves passages between them**, defined by `LINKS` in the extract script:
 
 | Link | Carved tiles | Door | Opens when |
 | ---- | ------------ | ---- | ---------- |
-| 1 → 2 | row 9, cols 22–25 | (22, 9) | all 16 words of stage 1 solved |
-| 2 → 3 | col 30, rows 23–32 | (30, 23) | all 14 words of stage 2 solved |
+| 1 → 2 | col 9, rows 22–25 | (9, 22) | all 18 words of stage 1 solved |
+| 2 → 3 | row 30, cols 23–32 | (23, 30) | all 29 words of stage 2 solved |
 
 Endpoints are the closest existing walkable pair across each boundary —
-(21,9)→(26,9) is a gap of 4, (30,22)→(31,32) a gap of 10. The whole walkable set
+(9,21)→(9,26) is a gap of 4, (22,30)→(32,31) a gap of 10. The whole walkable set
 is now **one component reachable on foot from the stage 1 spawn**, which the
 extract script and `verify` both assert.
 
@@ -254,7 +300,7 @@ The grid is legible enough to edit by hand — you can read the crossword straig
 out of it:
 
 ```
-"#,#GATEWAY##GAMEENGINE#,#^^A^^ALARMING^##^^^^^#~~~",
+"#,,*,,#AGENDA,,G,*,PATCH##;;;;.E;;;;;;;;;;;;;;;;;;",
 ```
 
 To carve a passage, change a scenery character to `.`; to wall one off, do the
@@ -397,7 +443,38 @@ is the point.
 do not copy it by hand. `scripts/extract-data.mjs` does this and emits
 `src/game/data/{terrain,objects,words,links}.ts`.
 
-Run `npm run extract`. It asserts, and refuses to write anything if any fails:
+**One deliberate deviation from the Java layout:** the script's last step
+transposes the whole map — every `(col,row)` becomes `(row,col)`. The world is
+square (50×50) and transpose is a graph automorphism of the grid, so this
+relabels tiles without ever changing which ones are adjacent: every invariant
+below (connectivity, gate coverage, the original 269/34 split, region
+membership) holds identically either side of it. It's why a word that reads horizontally in the
+Java source (e.g. GATEWAY) reads vertically here, and why every coordinate in
+this document is the Java coordinate with columns and rows swapped.
+`levels.ts` (spawns, bounds, `levelAt`, `PRINCESS_TILE`, `PRINCESS_DECOR`,
+`EXIT_DIRECTION`) and `clues.ts`'s word-id keys are hand-authored to match and
+must be updated in lockstep if this transform ever changes.
+
+**A second, larger deviation that `npm run extract` cannot reproduce:** 17 of
+the Java's answers were swapped for general-audience words across three rounds
+(see §1), and 25 entirely new words were hand-carved into scenery the Java
+never used, across four passes — the first spread across all three regions,
+three follow-ups specifically to fill the Ember Wastes' remaining empty tiles
+(§4 has their coordinates in `terrain.ts`/`words.ts`/`objects.ts`). Unlike the
+transpose, neither change is a function of the Java source — the Java map
+still physically spells GAMEENGINE, ACCESSMODIFIER, etc., and still has all
+that scenery empty. **Running `npm run extract` with the Java project present
+would silently discard both changes**, regenerating the transposed-but-
+otherwise-original 41-word map. If the Java source ever comes back into reach,
+port these two changes forward (or re-apply them) before trusting a fresh
+`npm run extract` output; until then, `src/game/data/*.ts` is the only source
+of truth and `npm run verify` (not `npm run extract`) is what to run after any
+further edit.
+
+Run `npm run extract` only when the Java source is what you intend to rebuild
+from. It asserts, and refuses to write anything if any fails (all of the
+following, and the totals below, describe the map in the Java's own —
+pre-transpose, pre-hand-edit — coordinate space):
 
 ```
 map rows / cols                50 / 50
@@ -415,12 +492,30 @@ every walkable tile reachable from stage 1 spawn
 ```
 
 Words are found by scanning for horizontal and vertical runs of ≥3 letter tiles.
-That yields 46 runs; 41 are flagged `curated`. The other 5 are accidental
-cross-reads formed where two intended words intersect — GALA, ETHNIC, SPIKE,
-RANGE and REPTILES — and are excluded from the HUD. Two *curated* entries are
-typos baked into the original map art — **IDHERITANCE** and **ABTRACTION** —
-kept deliberately; the letters are what they are, and their clues accept both
-spellings.
+On the Java-derived map that yields 46 runs; 41 are flagged `curated`. The
+other 5 are accidental cross-reads formed where two intended words intersect —
+originally GALA, ETHNIC, SPIKE, RANGE and REPTILES — and are excluded from the
+HUD, so they never need a clue and their spelling has no gameplay effect. Two
+of those 41 were typos baked into the original map art — IDHERITANCE and
+ABTRACTION — which the §1 vocabulary revision replaced outright (IMAGINATIVE,
+ATTRACTION) rather than keep, since misspelled answers don't fit a
+general-audience word list.
+
+The vocabulary revision's later passes changed some cells that also fed four
+of the accidental cross-reads (ETHNIC, SPIKE, RANGE crossed EXECUTE, MODULE
+and INTERFACE in the second pass; REPTILES crossed INFER in the third). Since
+accidental words are a read-out, not an authored word, they were left to
+become whatever the new letters happen to spell — now ETHNIR, SPAKR, NANGE
+and EEPTILES, gibberish but harmless. `WORDS`' `text` for those four was
+updated to match so the data stays internally consistent (GALA crosses only
+untouched words and still reads as before).
+
+After the vocabulary revisions and the four density passes (25 hand-added
+words total: 13 in the first pass, 6 more in a follow-up pass specifically for
+the Ember Wastes, 4 more in a third pass also targeting the Ember Wastes, 2
+more in a fourth pass filling a specific pocket the Ember Wastes still had
+empty below CYCLE), the live map has 71 runs (66 curated, the same 5
+accidental cross-reads, four of them renamed) and no misspellings.
 
 Clues are **authored, not generated** — `src/game/clues.ts`, keyed by a stable
 word id (`TEXT@DIRcol,row`) rather than an array index, so re-running the
@@ -428,14 +523,16 @@ extractor cannot shuffle clues onto the wrong words. A word with no clue is
 unanswerable and walls off part of the map, so `missingClues()` is checked at
 engine startup and asserted by `npm run verify`.
 
-The clues are **general knowledge at a high-school level**. Note the *answers*
-are fixed by the map art — the letter tiles physically spell them — so a clue can
-be reworded freely but the word it points to cannot change without redrawing the
-crossword. Four (GAMEENGINE, ACCESSMODIFIER, SUBSTRING, CONST) are compounds or
-abbreviations and are clued as word puzzles rather than definitions.
+The clues are **general knowledge, pitched at a general 13-and-up audience**.
+Note the *answers* are fixed by the map art — the letter tiles physically spell
+them — so a clue can be reworded freely but the word it points to cannot change
+without redrawing the crossword.
 
 Answers are compared with case, spacing and punctuation stripped, so
-`game engine`, `GameEngine` and `GAMEENGINE` all satisfy GAMEENGINE.
+`green house`, `GreenHouse` and `GREENHOUSE` all satisfy GREENHOUSE. CANDY also
+accepts the British English "sweets" via an explicit `accept` list — see
+`Clue.accept` in `clues.ts` — for genuinely different spellings/synonyms that
+stripping alone can't cover.
 
 `ANSWER_KEY.md` is a generated spoiler reference — every clue with its answer,
 grid position and hint budget. Regenerate with `npm run answer-key` after
@@ -489,8 +586,11 @@ word is solved or found, and the prompt carries only the clue, a letter count
 and the partially-filled `pattern`.
 
 `GameSnapshot.revealSeq` is a monotonic counter that never resets, so the UI can
-distinguish consecutive finds even when the text repeats — EXECUTE and INTERFACE
-each appear twice.
+distinguish consecutive finds even when the text repeats. No current word
+repeats (EXECUTE and INTERFACE both did before the §1 vocabulary revision
+replaced them), but the map is hand-edited now, not generated, so nothing
+guarantees a future edit won't reintroduce a duplicate — the counter exists
+for exactly that case.
 
 ---
 
@@ -505,21 +605,22 @@ npm run build       # static export to out/
 ```
 
 `scripts/verify-gameplay.ts` exercises the rules directly — terrain walkability
-per kind, the 320-cell walkable count, spawns matching `levels.ts`, **every word
-reachable on foot**, the 269/34 gate split, answer normalisation and the two
-misspelled words, **solving not clearing tiles**, tiles clearing one per tick
-once walked, crossing letters unlocking while the crossing word stays locked,
-hint budgets and the free crossing-letter reveal, walls stopping the player, all
-12 sub-tile offsets cornering, both collision-bug fixes, and the 11-tick sprite
-cycle.
+per kind, the 482-cell walkable count, spawns matching `levels.ts`, **every word
+reachable on foot** (including a door-aware check that a sealed door can't be
+routed around), the 410/47 gate split, answer normalisation and the
+CANDY/SWEETS accept-list alternate, **solving not clearing tiles**, tiles
+clearing one per tick once walked, crossing letters unlocking while the
+crossing word stays locked, hint budgets and the free crossing-letter reveal,
+walls stopping the player, all 12 sub-tile offsets cornering, both
+collision-bug fixes, and the 11-tick sprite cycle.
 
-Manual smoke test: hold `S` at spawn. You are stopped immediately and asked
+Manual smoke test: hold `D` at spawn. You are stopped immediately and asked
 *"A thin cord of twisted fibre, used for tying up parcels."* Answer `string` —
-the modal closes, the HUD reads **Solved 1/41** but **Gates 0/303**, and the
-column below you switches to the open-ring slab. Hold `S` again and those six
+the modal closes, the HUD reads **Solved 1/66** but **Gates 0/457**, and the
+row to your right switches to the open-ring slab. Hold `D` again and those six
 tiles clear one at a time, spelling `S T R I N G` on bright flagstone. Keep
-walking east and GATEWAY asks its own question; past its Y you hit a wall,
-because GAMEENGINE has to be reached the long way round.
+walking south and GATEWAY asks its own question; past its Y you hit a wall,
+because GREENHOUSE has to be reached the long way round.
 
 ---
 
@@ -643,10 +744,16 @@ tier awarded is the *highest* one whose condition holds
 (`QuizState.badgeTier`), so a flawless run that also happened to spend
 inventory is still Gold, not "Gold and Silver."
 
-**A cheated finish never earns or persists a badge.** `finishRun()` returns
-immediately under `this.cheat` — the cheat's arrival check can set `finished`
-true with zero words solved and zero chances to ever answer wrong, so without
-this guard every cheated run would trivially mint Gold.
+**A cheated finish is capped at Bronze — it never earns Silver or Gold.**
+`QuizState.badgeTier(finished, cheated)` returns 1 outright when `cheated` is
+true, before the flawless/inventory checks run: the cheat's arrival check can
+set `finished` true with zero chances to ever answer wrong and zero inventory
+ever spent, so without this cap every cheated run would trivially mint Gold.
+Bronze itself is not withheld — reaching the princess is still a real
+completion, cheated or not. Note that walking through a gate under the cheat
+*does* still mark that word solved and pay out its score (`onTouch`'s cheat
+branch calls `PuzzleState.forceSolve` via `puzzleIndexOf`), so the HUD's
+Solved/Score/Uncovered numbers move together during a cheated run.
 
 The highest tier ever achieved persists in `localStorage` (`src/game/progress.ts`,
 key `crossword-adventure:badge-tier`) following the exact pattern audio.ts

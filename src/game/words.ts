@@ -90,11 +90,24 @@ export const missingClues = (): string[] =>
   PUZZLES.filter((p) => !CLUES[p.id]).map((p) => p.id);
 
 /**
+ * Maps a `WordTracker`-completed word back to its `PUZZLES` index, by object
+ * identity against the same `WORDS` array both are built from.
+ *
+ * Returns null for the 5 accidental cross-reads: they have no clue and no
+ * entry in PUZZLES, so there is nothing to mark solved.
+ */
+const puzzleIndexByWord = new Map<HiddenWord, number>(
+  PUZZLES.map((p, i) => [WORDS[p.wordIndex], i]),
+);
+export const puzzleIndexOf = (word: HiddenWord): number | null =>
+  puzzleIndexByWord.get(word) ?? null;
+
+/**
  * How many letters a player may buy as hints for a word.
  *
  * A third of the word, rounded down, and never fewer than one. Deliberately shy
  * of half: a hint should narrow the field, not hand over the answer. SEAL gets
- * 1, STRING 2, GAMEENGINE 3, ACCESSMODIFIER 4.
+ * 1, STRING 2, GREENHOUSE 3, UNDERSTANDABLE 4.
  */
 export const hintBudget = (length: number) => Math.max(1, Math.floor(length / 3));
 
@@ -103,7 +116,7 @@ export const hintBudget = (length: number) => Math.max(1, Math.floor(length / 3)
  *
  * A tile is walkable if no curated word covers it (the 34 connector tiles that
  * link one word to the next) or if any word covering it has been solved.
- * Crossing letters are shared deliberately: solving STRING opens the G at (3,8)
+ * Crossing letters are shared deliberately: solving STRING opens the G at (8,3)
  * that GATEWAY also runs through, exactly as a crossword grid behaves.
  */
 export class PuzzleState {

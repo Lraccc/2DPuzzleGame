@@ -32,7 +32,7 @@ import {
   wordId,
 } from "../src/game/words";
 import { QuizState } from "../src/game/quiz";
-import { recordBadgeTier, storedBadgeTier } from "../src/game/progress";
+import { recordBadgeTier, recordBestTime, storedBadgeTier, storedBestTimeMs } from "../src/game/progress";
 import { GATES, ACCESS } from "../src/game/data/objects";
 import { DOORS } from "../src/game/data/links";
 import { WORDS } from "../src/game/data/words";
@@ -53,6 +53,17 @@ function assert(label: string, condition: boolean) {
   console.log(`  ${condition ? "ok  " : "FAIL"}  ${label}`);
   if (!condition) failures++;
 }
+/**
+ * `check`'s `Object.is` is too strict for a millisecond total built by
+ * summing `TICK_MS` (1000/60, not exact in binary floating point) tick by
+ * tick: the same tick count can land a sliver off a value computed by a
+ * single multiplication, purely from float rounding, with no bug involved.
+ */
+function checkMs(label: string, actual: number, expected: number) {
+  const ok = Math.abs(actual - expected) < 0.01;
+  console.log(`  ${ok ? "ok  " : "FAIL"}  ${label}: ${actual}${ok ? "" : ` (expected ~${expected})`}`);
+  if (!ok) failures++;
+}
 
 interface World {
   player: Player;
@@ -66,7 +77,7 @@ interface World {
 }
 
 /** Mirrors GameEngine.onTouch. */
-function newWorld(col = 3, row = 2): World {
+function newWorld(col = 2, row = 3): World {
   const tracker = new WordTracker();
   const puzzles = new PuzzleState();
   const world: World = {
@@ -122,10 +133,10 @@ const puzzleNamed = (id: string) => PUZZLES.findIndex((p) => p.id === id);
 console.log("\nsetup");
 {
   const w = newWorld();
-  check("objects placed (303 gates + 2 stage doors)", w.objects.size, 305);
-  check("answerable words", PUZZLES.length, 41);
+  check("objects placed (457 gates + 2 stage doors)", w.objects.size, 459);
+  check("answerable words", PUZZLES.length, 66);
   check("words with no clue", missingClues().length, 0);
-  check("player starts at tile (3,2)", `${tileCol(w.player)},${tileRow(w.player)}`, "3,2");
+  check("player starts at tile (2,3)", `${tileCol(w.player)},${tileRow(w.player)}`, "2,3");
 }
 
 // --------------------------------------------------------------------------
@@ -135,8 +146,8 @@ console.log("\nevery gate is either answerable or a free connector");
   const all = [...GATES.map(([c, r]) => [c, r] as const), ACCESS];
   const locked = all.filter(([c, r]) => !puzzles.isUnlocked(c, r));
   const free = all.filter(([c, r]) => puzzles.isUnlocked(c, r));
-  check("gates behind a question", locked.length, 269);
-  check("free connector gates", free.length, 34);
+  check("gates behind a question", locked.length, 410);
+  check("free connector gates", free.length, 47);
   assert(
     "every locked gate has a question to open it",
     locked.every(([c, r]) => puzzles.puzzleAt(c, r) !== null),
@@ -148,11 +159,11 @@ console.log("\nlocked tiles stop the player and raise a question");
 {
   const w = newWorld();
   const before = w.objects.size;
-  run(60, "down", w);
+  run(60, "right", w);
   check("nothing cleared", w.objects.size, before);
-  check("player pinned at spawn row", tileRow(w.player), 2);
+  check("player pinned at spawn column", tileCol(w.player), 2);
   assert("a question was raised", w.asked !== null);
-  check("it is STRING", PUZZLES[w.asked!].id, "STRING@V3,3");
+  check("it is STRING", PUZZLES[w.asked!].id, "STRING@H3,3");
   check("clue is present", PUZZLES[w.asked!].clue.length > 10, true);
 }
 
@@ -160,51 +171,48 @@ console.log("\nlocked tiles stop the player and raise a question");
 console.log("\nanswer checking");
 {
   const p = new PuzzleState();
-  const string = puzzleNamed("STRING@V3,3");
+  const string = puzzleNamed("STRING@H3,3");
   assert("wrong answer rejected", !p.answer(string, "ARRAY"));
   assert("not solved after a wrong answer", !p.isSolved(string));
   assert("correct answer accepted", p.answer(string, "string"));
   assert("solved", p.isSolved(string));
 
-  const ge = puzzleNamed("GAMEENGINE@H12,8");
-  assert("spacing is ignored", new PuzzleState().answer(ge, "game engine"));
-  assert("run-together also works", new PuzzleState().answer(ge, "GAMEENGINE"));
+  const gh = puzzleNamed("GREENHOUSE@V8,12");
+  assert("spacing is ignored", new PuzzleState().answer(gh, "green house"));
+  assert("run-together also works", new PuzzleState().answer(gh, "GREENHOUSE"));
 
-  const am = puzzleNamed("ACCESSMODIFIER@V14,29");
-  assert("ACCESS MODIFIER accepted", new PuzzleState().answer(am, "Access Modifier"));
+  const ua = puzzleNamed("UNDERSTANDABLE@H29,14");
+  assert("case and punctuation are ignored", new PuzzleState().answer(ua, "Understandable!"));
 
-  // Two words are misspelled in the original map art; both spellings pass.
-  const id = puzzleNamed("IDHERITANCE@V22,31");
-  assert("map spelling IDHERITANCE accepted", new PuzzleState().answer(id, "idheritance"));
-  assert("real spelling INHERITANCE accepted", new PuzzleState().answer(id, "inheritance"));
-  const ab = puzzleNamed("ABTRACTION@H27,45");
-  assert("map spelling ABTRACTION accepted", new PuzzleState().answer(ab, "abtraction"));
-  assert("real spelling ABSTRACTION accepted", new PuzzleState().answer(ab, "abstraction"));
+  // CANDY has a real accept-list alternate: British English "sweets".
+  const candy = puzzleNamed("CANDY@H3,42");
+  assert("map spelling CANDY accepted", new PuzzleState().answer(candy, "candy"));
+  assert("British alternate SWEETS accepted", new PuzzleState().answer(candy, "sweets"));
 }
 
 // --------------------------------------------------------------------------
 console.log("\nsolving unlocks but does NOT clear the tiles");
 {
   const w = newWorld();
-  run(60, "down", w); // raises the STRING question
+  run(60, "right", w); // raises the STRING question
   const before = w.objects.size;
 
-  assert("STRING answered", w.puzzles.answer(puzzleNamed("STRING@V3,3"), "STRING"));
+  assert("STRING answered", w.puzzles.answer(puzzleNamed("STRING@H3,3"), "STRING"));
   check("no tiles cleared by answering alone", w.objects.size, before);
   assert("(3,3) still present", w.objects.has(keyOf(3, 3)));
   assert("(3,3) is now unlocked", w.puzzles.isUnlocked(3, 3));
   check("STRING not yet uncovered", w.found.includes("STRING"), false);
 
   // Only walking removes them, one tile at a time.
-  run(1, "down", w);
+  run(1, "right", w);
   check("one tile cleared after one tick of walking", w.objects.size, before - 1);
   assert("(3,3) gone", !w.objects.has(keyOf(3, 3)));
-  assert("(3,4) still there", w.objects.has(keyOf(3, 4)));
+  assert("(4,3) still there", w.objects.has(keyOf(4, 3)));
 
-  assert("walked to row 8", walkUntil(w, "down", (x) => tileRow(x.player) === 8));
+  assert("walked to column 8", walkUntil(w, "right", (x) => tileCol(x.player) === 8));
   assert("STRING now uncovered", w.found.includes("STRING"));
-  for (let row = 3; row <= 8; row++) {
-    assert(`gate at (3,${row}) cleared`, !w.objects.has(keyOf(3, row)));
+  for (let col = 3; col <= 8; col++) {
+    assert(`gate at (${col},3) cleared`, !w.objects.has(keyOf(col, 3)));
   }
 }
 
@@ -212,58 +220,61 @@ console.log("\nsolving unlocks but does NOT clear the tiles");
 console.log("\ncrossing letters, and the next word still asks");
 {
   const w = newWorld();
-  run(60, "down", w);
-  w.puzzles.answer(puzzleNamed("STRING@V3,3"), "STRING");
-  walkUntil(w, "down", (x) => tileRow(x.player) === 8);
+  run(60, "right", w);
+  w.puzzles.answer(puzzleNamed("STRING@H3,3"), "STRING");
+  walkUntil(w, "right", (x) => tileCol(x.player) === 8);
 
-  // (3,8) is the G of STRING and also the G of GATEWAY.
-  const gateway = puzzleNamed("GATEWAY@H3,8");
+  // (8,3) is the G of STRING and also the G of GATEWAY.
+  const gateway = puzzleNamed("GATEWAY@V8,3");
   assert("GATEWAY is still locked", !w.puzzles.isSolved(gateway));
-  assert("(4,8) is locked", !w.puzzles.isUnlocked(4, 8));
+  assert("(8,4) is locked", !w.puzzles.isUnlocked(8, 4));
 
   w.asked = null;
-  run(60, "right", w);
-  check("blocked at column 3", tileCol(w.player), 3);
+  run(60, "down", w);
+  check("blocked at row 3", tileRow(w.player), 3);
   assert("GATEWAY question raised", w.asked !== null);
-  check("it is GATEWAY", PUZZLES[w.asked!].id, "GATEWAY@H3,8");
+  check("it is GATEWAY", PUZZLES[w.asked!].id, "GATEWAY@V8,3");
 
   w.puzzles.answer(gateway, "gateway");
-  assert("walked east to column 9", walkUntil(w, "right", (x) => tileCol(x.player) >= 9));
+  assert("walked south to row 9", walkUntil(w, "down", (x) => tileRow(x.player) >= 9));
   assert("GATEWAY uncovered", w.found.includes("GATEWAY"));
 }
 
 // --------------------------------------------------------------------------
 console.log("\nfree connector tiles need no answer");
 {
-  // (34,20) belongs to no curated word -- one of the 19 pure connectors.
-  const w = newWorld(34, 19);
-  assert("connector is unlocked from the start", w.puzzles.isUnlocked(34, 20));
-  assert("connector tile is present", w.objects.has(keyOf(34, 20)));
+  // (20,34) belongs to no curated word -- one of the 19 pure connectors.
+  const w = newWorld(21, 34);
+  assert("connector is unlocked from the start", w.puzzles.isUnlocked(20, 34));
+  assert("connector tile is present", w.objects.has(keyOf(20, 34)));
   w.asked = null;
-  run(30, "down", w);
-  assert("cleared without a question", !w.objects.has(keyOf(34, 20)));
+  run(30, "left", w);
+  assert("cleared without a question", !w.objects.has(keyOf(20, 34)));
   check("no question was raised", w.asked, null);
 }
 
 // --------------------------------------------------------------------------
 console.log("\ncollision fixes (CollisionChecker.java bugs 1 and 2)");
 {
+  // These bugs are specifically in the left/right (X-axis) branches, so this
+  // needs a horizontally-adjacent gate pair -- WIRELESS (row 7, cols 8-15)
+  // rather than GATEWAY, which the transpose turned vertical.
   const objects = createObjects();
-  const p = new Player(3, 8); // (4,8) holds a gate
+  const p = new Player(8, 7); // (9,7) holds a gate
   p.direction = "right";
   assert("gate to the right is detected", checkObject(p, objects).blocked);
 
-  const p2 = new Player(5, 8); // (4,8) holds a gate
+  const p2 = new Player(10, 7); // (9,7) holds a gate
   p2.direction = "left";
   assert("gate to the left is detected", checkObject(p2, objects).blocked);
 
-  const r = new Player(3, 8);
+  const r = new Player(8, 7);
   for (let i = 0; i < 60; i++) r.update(held("right"), objects, () => false);
-  check("blocked moving right", tileCol(r), 3);
+  check("blocked moving right", tileCol(r), 8);
 
-  const l = new Player(5, 8);
+  const l = new Player(10, 7);
   for (let i = 0; i < 60; i++) l.update(held("left"), objects, () => false);
-  check("blocked moving left", tileCol(l), 5);
+  check("blocked moving left", tileCol(l), 10);
 }
 
 // --------------------------------------------------------------------------
@@ -272,14 +283,16 @@ console.log("\nterrain walkability");
   let walkable = 0;
   for (let row = 0; row < WORLD_ROWS; row++)
     for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
-  // 303 corridor + 3 spawns + 14 joining the regions + 8 ringing the princess.
-  check("walkable cells in the whole map", walkable, 328);
+  // 457 corridor (incl. access) + 3 spawns + 14 joining the regions + 8 ringing
+  // the princess = 482; 154 of the corridor cells were added across several
+  // passes to broaden the puzzle beyond the original Java layout.
+  check("walkable cells in the whole map", walkable, 482);
 
-  assert("floor is walkable", isWalkable(26, 9) && tileAt(26, 9).kind === "floor");
-  assert("letters are walkable", isWalkable(3, 8) && tileAt(3, 8).kind === "letter");
-  assert("walls block", !isWalkable(2, 8) && tileAt(2, 8).kind === "wall");
-  assert("rock blocks", !isWalkable(1, 8) && tileAt(1, 8).kind === "rock");
-  assert("lava blocks", !isWalkable(49, 8) && tileAt(49, 8).kind === "lava");
+  assert("floor is walkable", isWalkable(9, 26) && tileAt(9, 26).kind === "floor");
+  assert("letters are walkable", isWalkable(8, 3) && tileAt(8, 3).kind === "letter");
+  assert("walls block", !isWalkable(8, 2) && tileAt(8, 2).kind === "wall");
+  assert("rock blocks", !isWalkable(8, 1) && tileAt(8, 1).kind === "rock");
+  assert("lava blocks", !isWalkable(8, 49) && tileAt(8, 49).kind === "lava");
   assert("off the map blocks", !isWalkable(-1, 0) && !isWalkable(WORLD_COLS, 0));
 
   // Drift guard: the extract script hardcodes these, levels.ts owns them.
@@ -312,7 +325,7 @@ console.log("\nthe whole crossword is reachable on foot");
     }
   }
   const allGates = [...GATES.map(([c, r]) => keyOf(c, r)), keyOf(ACCESS[0], ACCESS[1])];
-  check("gates reachable from a spawn", allGates.filter((g) => reached.has(g)).length, 303);
+  check("gates reachable from a spawn", allGates.filter((g) => reached.has(g)).length, 457);
 
   const unreachableWords = PUZZLES.filter((p) =>
     p.cells.some(([c, r]) => !reached.has(keyOf(c, r))),
@@ -326,15 +339,15 @@ console.log("\nwalls stop the player");
 {
   // Terrain only -- an empty object map stands in for "every gate cleared".
   const objects = new Map<string, GameObject>();
-  // Row 8 is GATEWAY (cols 3-9), a wall at col 10, then GAMEENGINE (cols 12-21).
-  // Clearing GATEWAY must not let the player walk straight into GAMEENGINE;
+  // Col 8 is GATEWAY (rows 3-9), a wall at row 10, then GREENHOUSE (rows 12-21).
+  // Clearing GATEWAY must not let the player walk straight into GREENHOUSE;
   // that stretch has to be reached the long way round, through other words.
-  const p = new Player(9, 8);
-  for (let i = 0; i < 120; i++) p.update(held("right"), objects, () => false);
-  check("stopped by the wall at column 10", Math.floor(p.worldX / TILE_SIZE), 9);
+  const p = new Player(8, 9);
+  for (let i = 0; i < 120; i++) p.update(held("down"), objects, () => false);
+  check("stopped by the wall at row 10", Math.floor(p.worldY / TILE_SIZE), 9);
 
   // And the map edge, which in the Java threw and killed the game thread.
-  const edge = new Player(3, 2);
+  const edge = new Player(2, 3);
   for (let i = 0; i < 200; i++) edge.update(held("up"), objects, () => false);
   assert("cannot leave the map going north", edge.worldY >= 0);
 }
@@ -342,14 +355,18 @@ console.log("\nwalls stop the player");
 // --------------------------------------------------------------------------
 console.log("\ncornering assist");
 {
+  // The hitbox is bottom-heavy (HITBOX y:16,h:32 -- zero margin below, 16px
+  // above), so it is not symmetric between vertical and horizontal turns.
+  // This asserts the mechanic on a turn whose FINAL move is horizontal --
+  // GATEWAY (col 8, rows 3-9) into WIRELESS (row 7, cols 8-15) -- matching
+  // the axis this offset sweep was written against, the same as the original
+  // STRING-into-GATEWAY turn before the transpose.
   const objects = new Map<string, GameObject>(); // no gates, just terrain
-  // Walk part-way down column 3 so the player sits mid-tile, then turn east
-  // along row 8. Without the assist this fails from 7 of 12 sub-tile offsets.
   const offsets = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44];
   let turned = 0;
   for (const offset of offsets) {
-    const p = new Player(3, 8);
-    p.worldY = 8 * TILE_SIZE - offset; // 0 = tile-aligned, 44 = almost a tile north
+    const p = new Player(8, 7);
+    p.worldY = 7 * TILE_SIZE - offset; // 0 = tile-aligned, 44 = almost a tile north
     const startX = p.worldX;
     for (let i = 0; i < 40; i++) p.update(held("right"), objects, () => false);
     if (p.worldX > startX) turned++;
@@ -379,17 +396,19 @@ console.log("\nstage doors and progression");
   }
 
   // A sealed door must stop the player even with every gate around it gone.
+  // The link this door sits on runs vertically (col 9, rows 22-25), so it's
+  // approached from the row above, moving down.
   const bare = new Map<string, GameObject>();
   bare.set(keyOf(DOORS[0].col, DOORS[0].row), door12!);
-  const p = new Player(DOORS[0].col - 1, DOORS[0].row);
-  for (let i = 0; i < 80; i++) p.update(held("right"), bare, () => false);
-  check("sealed door blocks", tileCol(p), DOORS[0].col - 1);
+  const p = new Player(DOORS[0].col, DOORS[0].row - 1);
+  for (let i = 0; i < 80; i++) p.update(held("down"), bare, () => false);
+  check("sealed door blocks", tileRow(p), DOORS[0].row - 1);
 
   // ...and lets them through once the engine consumes it.
   const open = new Map<string, GameObject>();
-  const p2 = new Player(DOORS[0].col - 1, DOORS[0].row);
-  for (let i = 0; i < 80; i++) p2.update(held("right"), open, () => true);
-  assert("open passage lets the player through", tileCol(p2) > DOORS[0].col);
+  const p2 = new Player(DOORS[0].col, DOORS[0].row - 1);
+  for (let i = 0; i < 80; i++) p2.update(held("down"), open, () => true);
+  assert("open passage lets the player through", tileRow(p2) > DOORS[0].row);
 }
 
 // --------------------------------------------------------------------------
@@ -407,7 +426,7 @@ console.log("\nfinishing a stage opens its door");
   };
 
   const region1 = PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === 1);
-  check("region 1 words", region1.length, 16);
+  check("region 1 words", region1.length, 18);
 
   // Solve all but one: the door must stay shut.
   for (const { p, i } of region1.slice(0, -1)) puzzles.answer(i, p.text);
@@ -460,7 +479,7 @@ console.log("\nthe three regions are one connected map");
   let walkable = 0;
   for (let row = 0; row < WORLD_ROWS; row++)
     for (let col = 0; col < WORLD_COLS; col++) if (isWalkable(col, row)) walkable++;
-  check("walkable tiles", walkable, 328);
+  check("walkable tiles", walkable, 482);
   check("reachable on foot from stage 1", reached.size, walkable);
 
   for (const level of LEVELS) {
@@ -468,6 +487,50 @@ console.log("\nthe three regions are one connected map");
       `stage ${level.id} spawn is reachable by walking`,
       reached.has(keyOf(level.spawn[0], level.spawn[1])),
     );
+  }
+}
+
+// --------------------------------------------------------------------------
+console.log("\nno path around a sealed door (doors are objects, not terrain,");
+console.log("so the plain flood fill above cannot see this class of bug)");
+{
+  // The flood fill above proves a route exists once every door is gone; it
+  // says nothing about whether that route requires walking through a door
+  // that is still sealed. Redo it treating every door tile as a wall -- this
+  // is what a player actually has before solving anything.
+  const doorKeys = new Set(DOORS.map((d) => keyOf(d.col, d.row)));
+  const floodSealed = (spawn: readonly [number, number]) => {
+    const start = keyOf(spawn[0], spawn[1]);
+    const reached = new Set([start]);
+    const stack = [start];
+    while (stack.length) {
+      const [col, row] = stack.pop()!.split(",").map(Number);
+      for (const [dc, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const nb = keyOf(col + dc, row + dr);
+        if (doorKeys.has(nb)) continue;
+        if (isWalkable(col + dc, row + dr) && !reached.has(nb)) {
+          reached.add(nb);
+          stack.push(nb);
+        }
+      }
+    }
+    return reached;
+  };
+
+  for (const level of LEVELS) {
+    const sealed = floodSealed(level.spawn);
+    const ownWords = PUZZLES.filter((p) => p.level === level.id);
+    const stranded = ownWords.filter((p) => p.cells.some(([c, r]) => !sealed.has(keyOf(c, r))));
+    check(`stage ${level.id}: every one of its own words reachable with doors sealed`, stranded.length, 0);
+    if (stranded.length) console.log(`        ${stranded.map((p) => p.text).join(", ")}`);
+
+    for (const other of LEVELS) {
+      if (other.id === level.id) continue;
+      assert(
+        `stage ${level.id}, doors sealed: stage ${other.id}'s spawn is NOT reachable (no bypass)`,
+        !sealed.has(keyOf(other.spawn[0], other.spawn[1])),
+      );
+    }
   }
 }
 
@@ -496,26 +559,26 @@ console.log("\nhints");
 
   check("budget is a third of the word, min 1: SEAL (4)", hintBudget(4), 1);
   check("STRING (6)", hintBudget(6), 2);
-  check("GAMEENGINE (10)", hintBudget(10), 3);
-  check("ACCESSMODIFIER (14)", hintBudget(14), 4);
+  check("GREENHOUSE (10)", hintBudget(10), 3);
+  check("UNDERSTANDABLE (14)", hintBudget(14), 4);
   assert(
     "a hint never reveals half a word or more",
     PUZZLES.every((p) => hintBudget(p.text.length) < p.text.length / 2),
   );
 
-  const string = puzzleNamed("STRING@V3,3");
+  const string = puzzleNamed("STRING@H3,3");
   const fresh = createObjects();
   check("no hints: all blank", render(patternFor(string, fresh, 0)), "______");
   check("one hint fills the leftmost blank", render(patternFor(string, fresh, 1)), "S_____");
   check("two hints", render(patternFor(string, fresh, 2)), "ST____");
 
-  // Crossing letters come free. GATEWAY shares its G at (3,8) with STRING, so
+  // Crossing letters come free. GATEWAY shares its G at (8,3) with STRING, so
   // uncovering STRING must fill that square in for GATEWAY without a hint.
   const w = newWorld();
-  run(60, "down", w);
+  run(60, "right", w);
   w.puzzles.answer(string, "STRING");
-  walkUntil(w, "down", (x) => tileRow(x.player) === 8);
-  const gateway = puzzleNamed("GATEWAY@H3,8");
+  walkUntil(w, "right", (x) => tileCol(x.player) === 8);
+  const gateway = puzzleNamed("GATEWAY@V8,3");
   check(
     "GATEWAY inherits the G that STRING uncovered",
     render(patternFor(gateway, w.objects, 0)),
@@ -560,7 +623,7 @@ console.log("\nsprite animation");
 console.log("\ncheat (ghost movement)");
 {
   const w = newWorld();
-  // Straight up out of the spawn is rock two tiles in.
+  // Straight up out of the spawn is a wall.
   run(200, "up", w);
   const normalRow = tileRow(w.player);
 
@@ -705,14 +768,14 @@ const engineA = new GameEngine(fakeCanvas(), (s) => {
   // blocking on the lockout, not just failing because inventory is empty.
   engineQuiz(engineA).timeBoosts = 1;
 
-  engineA.input.state.down = true;
+  engineA.input.state.right = true;
   assert(
     "STRING's gate opens",
     tickUntil(engineA, () => engineA.getQuestionRemainingMs() !== null, 200),
   );
-  engineA.input.state.down = false;
+  engineA.input.state.right = false;
 
-  assert("it is STRING", PUZZLES[snapshotA!.question!.index].id === "STRING@V3,3");
+  assert("it is STRING", PUZZLES[snapshotA!.question!.index].id === "STRING@H3,3");
   const opened = engineA.getQuestionRemainingMs();
   assert(
     "a fresh 30s countdown starts the moment the question opens",
@@ -743,7 +806,7 @@ const engineA = new GameEngine(fakeCanvas(), (s) => {
     1,
   );
   check("...and the streak reset, exactly like a rejected submission", snapshotA!.streak, 0);
-  assert("the SAME question is still what's open", snapshotA!.question!.index === PUZZLES.findIndex((p) => p.id === "STRING@V3,3"));
+  assert("the SAME question is still what's open", snapshotA!.question!.index === PUZZLES.findIndex((p) => p.id === "STRING@H3,3"));
 
   console.log("\ntimed quiz: full lockout blocks movement and every other interaction");
   const frozen = engineTile(engineA);
@@ -757,11 +820,11 @@ const engineA = new GameEngine(fakeCanvas(), (s) => {
   engineA.advanceTicks(0);
   assert("cannot walk away while locked out", snapshotA!.question !== null);
 
-  // "up" is open floor from spawn (see the cheat test above: rock is two
-  // tiles further north), so if suspension were broken this would move.
-  engineA.input.state.up = true;
+  // "left" is the direction away from STRING's gate, so if suspension were
+  // broken this would move (see the cheat test above for the terrain there).
+  engineA.input.state.left = true;
   engineA.advanceTicks(30);
-  engineA.input.state.up = false;
+  engineA.input.state.left = false;
   const stillFrozen = engineTile(engineA);
   assert(
     "movement is fully suspended during the lockout",
@@ -779,7 +842,7 @@ const engineA = new GameEngine(fakeCanvas(), (s) => {
   assert("a fresh full-length timer is running again", reopened !== null && reopened > 29_000);
   assert(
     "it did NOT skip to a different question",
-    PUZZLES[snapshotA!.question!.index].id === "STRING@V3,3",
+    PUZZLES[snapshotA!.question!.index].id === "STRING@H3,3",
   );
   assert("interactions work again now that the lockout is over", engineA.useTimeBoost());
   // `useTimeBoost()` sets the engine's dirty flag but -- like every mutating
@@ -813,12 +876,12 @@ console.log("\ntimed quiz: a fast correct answer offers a speed-bonus choice, wh
     snapshot = s;
   });
   engine.begin();
-  engine.input.state.down = true;
+  engine.input.state.right = true;
   assert(
     "STRING's gate opens",
     tickUntil(engine, () => engine.getQuestionRemainingMs() !== null, 200),
   );
-  engine.input.state.down = false;
+  engine.input.state.right = false;
 
   // Every mutating engine method below sets the dirty flag but relies on the
   // next `frame()`/`advanceTicks()` to actually flush a snapshot -- see the
@@ -833,7 +896,7 @@ console.log("\ntimed quiz: a fast correct answer offers a speed-bonus choice, wh
   assert("a speed bonus is now pending", snapshot!.speedBonusPending);
   assert(
     "the question stays open on the just-solved word, not a fresh one",
-    snapshot!.question !== null && PUZZLES[snapshot!.question!.index].id === "STRING@V3,3",
+    snapshot!.question !== null && PUZZLES[snapshot!.question!.index].id === "STRING@H3,3",
   );
   check("the clean-solve score already landed", snapshot!.score, 150); // 100 + 50 clean bonus
   check("nothing granted yet -- the reward hasn't been picked", snapshot!.inventoryTimeBoosts, 0);
@@ -862,12 +925,12 @@ console.log("\ntimed quiz: inventory hint / time boost / skip token spend as spe
   engineQuiz(engine).skipTokens = 1;
 
   engine.begin();
-  engine.input.state.down = true;
+  engine.input.state.right = true;
   assert(
     "STRING's gate opens",
     tickUntil(engine, () => engine.getQuestionRemainingMs() !== null, 200),
   );
-  engine.input.state.down = false;
+  engine.input.state.right = false;
   const index = snapshot!.question!.index;
   // See the flush note in the speed-bonus test above.
   const flush = () => engine.advanceTicks(0);
@@ -903,9 +966,9 @@ console.log("\ntimed quiz: inventory hint / time boost / skip token spend as spe
 
   const empty = new GameEngine(fakeCanvas(), () => undefined);
   empty.begin();
-  empty.input.state.down = true;
+  empty.input.state.right = true;
   tickUntil(empty, () => empty.getQuestionRemainingMs() !== null, 200);
-  empty.input.state.down = false;
+  empty.input.state.right = false;
   assert("useInventoryHint refuses with none in inventory", !empty.useInventoryHint());
   assert("useTimeBoost refuses with none in inventory", !empty.useTimeBoost());
   assert("useSkipToken refuses with none in inventory", !empty.useSkipToken());
@@ -1046,7 +1109,7 @@ console.log(
 }
 
 // --------------------------------------------------------------------------
-console.log("\ntimed quiz: a cheated finish never earns or persists a badge");
+console.log("\ntimed quiz: a cheated finish earns Bronze but never Silver or Gold");
 {
   fakeStorage.clear();
   let snapshot: GameSnapshot | null = null;
@@ -1074,8 +1137,135 @@ console.log("\ntimed quiz: a cheated finish never earns or persists a badge");
   engine.advanceTicks(0); // flush the snapshot -- see the note in the Gift Box test above
 
   assert("the run is reported finished", snapshot!.stageCleared === 3);
-  check("no badge tier is computed for a cheated finish", snapshot!.runBadgeTier, null);
-  check("the persisted best-ever tier is untouched", snapshot!.bestBadgeTier, 0);
+  check("a cheated finish is capped at Bronze, not Gold", snapshot!.runBadgeTier, 1);
+  check("Bronze from a cheated finish still persists as the best-ever tier", snapshot!.bestBadgeTier, 1);
+}
+
+// --------------------------------------------------------------------------
+console.log("\nrun timer: recordBestTime never raises what is already stored");
+{
+  fakeStorage.clear();
+  check("nothing stored yet reads as null", storedBestTimeMs(), null);
+  check("first recorded time is stored as-is", recordBestTime(5000), 5000);
+  check("stored time is now 5000", storedBestTimeMs(), 5000);
+  check("a slower time does not raise it", recordBestTime(9000), 5000);
+  check("stored time is still 5000", storedBestTimeMs(), 5000);
+  check("a faster time lowers it", recordBestTime(2000), 2000);
+  check("stored time is now 2000", storedBestTimeMs(), 2000);
+  check("recording the same time again is stable", recordBestTime(2000), 2000);
+}
+
+// --------------------------------------------------------------------------
+console.log(
+  "\nrun timer: advances only during real play, freezing for an explicit pause and for a StageCleared banner",
+);
+{
+  fakeStorage.clear();
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engine.begin();
+
+  engine.advanceTicks(10);
+  checkMs("10 ticks of real play advance the run clock", engine.getElapsedMs(), 10 * TICK_MS);
+
+  engine.setPaused(true);
+  engine.advanceTicks(10);
+  checkMs("ticks while paused do not advance it", engine.getElapsedMs(), 10 * TICK_MS);
+
+  engine.setPaused(false);
+  engine.advanceTicks(5);
+  checkMs("resuming picks the clock back up where it left off", engine.getElapsedMs(), 15 * TICK_MS);
+
+  // A StageCleared banner (region 1's, here) suspends it too, same as an
+  // explicit pause -- it is dead time waiting on a Gift Box click, not skill.
+  const internals = engineInternals(engine);
+  for (const { p, i } of PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === 1)) {
+    internals.puzzles.answer(i, p.text);
+  }
+  internals.checkStageCleared();
+  engine.advanceTicks(0); // flush -- see the note in the Gift Box test above
+  const atBanner = engine.getElapsedMs();
+  checkMs(
+    "the snapshot's stageClearedTimeMs agrees with the frozen clock -- this is what StageCleared reads instead of polling the engine",
+    snapshot!.stageClearedTimeMs!,
+    atBanner,
+  );
+  engine.advanceTicks(10);
+  checkMs("the StageCleared banner freezes it too", engine.getElapsedMs(), atBanner);
+  checkMs("...and the snapshot's copy stays frozen right along with it", snapshot!.stageClearedTimeMs!, atBanner);
+
+  engine.acknowledgeStage();
+  engine.advanceTicks(0); // flush -- see the note in the Gift Box test above
+  check("dismissing the banner clears stageClearedTimeMs too", snapshot!.stageClearedTimeMs, null);
+  engine.advanceTicks(5);
+  checkMs("dismissing the banner resumes it", engine.getElapsedMs(), atBanner + 5 * TICK_MS);
+}
+
+// --------------------------------------------------------------------------
+console.log(
+  "\nrun timer: a genuine finish records a new best time; a cheated finish reports its own time but never sets the record",
+);
+{
+  fakeStorage.clear();
+  let snapshot: GameSnapshot | null = null;
+  const engine = new GameEngine(fakeCanvas(), (s) => {
+    snapshot = s;
+  });
+  engine.begin();
+  const flush = () => engine.advanceTicks(0);
+  const solveRegion = (level: number) => {
+    const internals = engineInternals(engine);
+    for (const { p, i } of PUZZLES.map((p, i) => ({ p, i })).filter((e) => e.p.level === level)) {
+      internals.puzzles.answer(i, p.text);
+    }
+    internals.checkStageCleared();
+    flush();
+  };
+
+  engine.advanceTicks(20);
+  solveRegion(1);
+  engine.acknowledgeStage();
+  solveRegion(2);
+  engine.acknowledgeStage();
+  solveRegion(3);
+
+  assert("the run is finished", snapshot!.stageCleared === 3);
+  checkMs("runTimeMs is reported for a genuine finish", snapshot!.runTimeMs!, 20 * TICK_MS);
+  checkMs("it becomes the persisted best time", snapshot!.bestTimeMs!, 20 * TICK_MS);
+  checkMs("...and storage agrees", storedBestTimeMs()!, 20 * TICK_MS);
+
+  // A slower second run must not erase the faster one already on record.
+  engine.reset();
+  flush();
+  engine.advanceTicks(100);
+  solveRegion(1);
+  engine.acknowledgeStage();
+  solveRegion(2);
+  engine.acknowledgeStage();
+  solveRegion(3);
+  checkMs("a slower run still reports its own (slower) time", snapshot!.runTimeMs!, 100 * TICK_MS);
+  checkMs("but the persisted best time is untouched", snapshot!.bestTimeMs!, 20 * TICK_MS);
+
+  // A cheated finish reaches the princess almost instantly and must never be
+  // allowed to set the record -- otherwise the cheat would make "fastest
+  // finish" meaningless.
+  engine.reset();
+  flush();
+  engine.advanceTicks(3);
+  (engine as unknown as { status: string }).status = "ready";
+  engine.openCheatPrompt();
+  assert("cheat password accepted", engine.submitCheat(CHEAT_CODE));
+  const internals = engine as unknown as { player: Player; checkArrival: () => void };
+  internals.player.placeAt(PRINCESS_TILE[0], PRINCESS_TILE[1]);
+  internals.checkArrival();
+  flush();
+
+  assert("the cheated run is reported finished", snapshot!.stageCleared === 3);
+  checkMs("its own (tiny) time is still reported", snapshot!.runTimeMs!, 3 * TICK_MS);
+  checkMs("the best time on record is unaffected by the cheat", snapshot!.bestTimeMs!, 20 * TICK_MS);
+  checkMs("...and storage agrees", storedBestTimeMs()!, 20 * TICK_MS);
 }
 
 // --------------------------------------------------------------------------

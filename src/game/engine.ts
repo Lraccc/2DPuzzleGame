@@ -26,8 +26,14 @@ import {
 } from "./paint";
 import { Player } from "./player";
 import { tileAt, walkableList } from "./terrain";
-import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues } from "./words";
-import { recordBadgeTier, storedBadgeTier, type BadgeTier } from "./progress";
+import { PUZZLES, PuzzleState, WordTracker, hintBudget, missingClues, puzzleIndexOf } from "./words";
+import {
+  recordBadgeTier,
+  recordBestTime,
+  storedBadgeTier,
+  storedBestTimeMs,
+  type BadgeTier,
+} from "./progress";
 import { QuizState, type InventoryReward, type SpeedBonusReward } from "./quiz";
 
 export type { BadgeTier, InventoryReward, SpeedBonusReward };
@@ -82,6 +88,13 @@ export interface GameSnapshot {
   stages: StageStatus[];
   /** Set when a stage has just been finished; the UI shows a banner until dismissed. */
   stageCleared: number | null;
+  /**
+   * Elapsed play time at the instant the current `stageCleared` banner went
+   * up (interim or final). Null whenever `stageCleared` is. The run clock is
+   * frozen for as long as the banner stays open, so this is a plain value to
+   * display, not something that needs to tick on screen.
+   */
+  stageClearedTimeMs: number | null;
   /** Transient message, e.g. bumping a sealed door. */
   notice: string | null;
   noticeSeq: number;
@@ -112,10 +125,26 @@ export interface GameSnapshot {
   inventorySkipTokens: number;
   /** Every inventory item activated this run, across all three kinds. Drives the Silver badge check. */
   inventoryItemsUsed: number;
-  /** This run's badge tier, computed the instant `finished` becomes true. Null until then; never set on a cheated run. */
+  /** This run's badge tier, computed the instant `finished` becomes true. Null until then; capped at Bronze on a cheated run. */
   runBadgeTier: BadgeTier | null;
   /** Highest badge tier ever achieved, persisted across sessions (src/game/progress.ts). Never downgraded. */
   bestBadgeTier: BadgeTier;
+  /**
+   * This run's total elapsed play time in ms, frozen the instant `finished`
+   * becomes true. Null until then. Ticks only while actual gameplay is
+   * happening -- not while paused, not while the cheat prompt is open, and
+   * not while a StageCleared banner is up -- so pausing to step away never
+   * counts against it. For a live, per-frame display while still playing,
+   * poll `getElapsedMs()` instead of this field, same as the question
+   * countdown's `getQuestionRemainingMs()`.
+   */
+  runTimeMs: number | null;
+  /**
+   * Fastest `runTimeMs` ever recorded, persisted across sessions
+   * (src/game/progress.ts). Never raised by a slower run. Only a
+   * non-cheated finish can set a new one -- see `finishRun()`.
+   */
+  bestTimeMs: number | null;
   /** True once the cheat has been unlocked: every tile is walkable. */
   cheat: boolean;
   /** True while the cheat password prompt is open; the simulation is suspended. */
@@ -174,6 +203,14 @@ export class GameEngine {
   private streak = 0;
   private bestStreak = 0;
   private stageCleared: number | null = null;
+  /**
+   * `elapsedMs` at the instant the current `stageCleared` banner went up
+   * (interim or final alike). Exists so a component can show "how long that
+   * took" for a StageCleared banner as a plain prop value, without reading
+   * `getElapsedMs()` off the engine directly -- the run clock is frozen for as
+   * long as the banner is open (see `tick()`), so there is nothing to poll.
+   */
+  private stageClearedTimeMs: number | null = null;
   private finished = false;
 
   /**
@@ -183,11 +220,21 @@ export class GameEngine {
    * timeouts and the lockout deterministically from a headless script.
    */
   private simTimeMs = 0;
+  /**
+   * Total elapsed play time this run, in ms. Unlike `simTimeMs` above, this
+   * one only advances while actual gameplay is happening -- see the
+   * `clockRunning` check in `tick()` -- so it is what `runTimeMs`/`getElapsedMs()`
+   * and the best-time record are built on, not the raw sim clock.
+   */
+  private elapsedMs = 0;
   private readonly quiz = new QuizState();
   /** True while the speed-bonus reward choice is showing for the just-solved `pending` question. */
   private speedBonusPending = false;
   private runBadgeTier: BadgeTier | null = null;
   private bestBadgeTier: BadgeTier = storedBadgeTier();
+  /** This run's frozen finish time; see the `runTimeMs` snapshot field. */
+  private runTimeMs: number | null = null;
+  private bestTimeMs: number | null = storedBestTimeMs();
   private notice: string | null = null;
   private noticeSeq = 0;
   private showMap = true;
@@ -592,6 +639,17 @@ export class GameEngine {
     return this.quiz.lockoutRemainingMs(this.simTimeMs);
   }
 
+  /**
+   * This run's elapsed play time in ms so far. Same poll-only contract as
+   * `getQuestionRemainingMs()` -- a live HUD clock should read this on its own
+   * timer rather than wait for the snapshot, which only re-emits when
+   * something else changes. Keeps returning the same frozen value after
+   * `finished`, matching `runTimeMs` on the snapshot.
+   */
+  getElapsedMs(): number {
+    return this.elapsedMs;
+  }
+
   /** Every word in a stage solved? */
   private isStageComplete(level: number) {
     return PUZZLES.every((p, i) => p.level !== level || this.puzzles.isSolved(i));
@@ -608,7 +666,7 @@ export class GameEngine {
     for (const [key, obj] of this.objects) {
       if (obj.kind !== "door" || !this.isStageComplete(obj.fromLevel!)) continue;
       this.objects.delete(key);
-      this.stageCleared = obj.fromLevel!;
+      this.openStageClearedBanner(obj.fromLevel!);
       this.dirty = true;
     }
 
@@ -617,26 +675,48 @@ export class GameEngine {
     const last = LEVELS[LEVELS.length - 1];
     if (!this.finished && this.isStageComplete(last.id)) {
       this.finished = true;
-      this.stageCleared = last.id;
+      this.openStageClearedBanner(last.id);
       this.finishRun();
       this.dirty = true;
     }
   }
 
   /**
-   * Compute and persist this run's badge tier, the instant `finished` flips
-   * true -- from either a genuine clear (above) or the cheat's arrival check
-   * (below). Skipped entirely under the cheat: it lets `finished` become true
-   * with zero words solved and no wrong answers or timeouts ever possible, so
-   * without this guard a cheated run would trivially mint a Gold badge.
+   * Sets `stageCleared` together with `stageClearedTimeMs`, so the two always
+   * agree on when this particular banner actually went up, regardless of
+   * which of the three call sites (an interim door, the final region, or the
+   * cheat's arrival check below) triggered it.
+   */
+  private openStageClearedBanner(levelId: number) {
+    this.stageCleared = levelId;
+    this.stageClearedTimeMs = this.elapsedMs;
+  }
+
+  /**
+   * Compute and persist this run's badge tier and finish time, the instant
+   * `finished` flips true -- from either a genuine clear (above) or the
+   * cheat's arrival check (below).
+   *
+   * The badge is capped at Bronze under the cheat: `finished` can become true
+   * having skipped whichever words the walk to the princess never crossed,
+   * and with no wrong answers or timeouts ever possible, so without that cap
+   * (in `QuizState.badgeTier`) a cheated run would trivially mint a Gold
+   * badge. Reaching the princess is still a real completion either way, so
+   * Bronze itself is not withheld.
+   *
+   * The finish time is recorded as a new best only when this run is not
+   * cheated -- ghosting straight to the princess would otherwise set an
+   * unbeatable, meaningless record. `runTimeMs` itself (this run's own time,
+   * shown on the finish screen) is still reported either way.
    */
   private finishRun() {
     // Fires for a cheated arrival too -- the princess is standing right there
     // either way, and the fanfare is about that, not about how she was reached.
     this.audio.setVictory(true);
-    if (this.cheat) return;
-    this.runBadgeTier = this.quiz.badgeTier(true);
+    this.runBadgeTier = this.quiz.badgeTier(true, this.cheat);
     this.bestBadgeTier = recordBadgeTier(this.runBadgeTier);
+    this.runTimeMs = this.elapsedMs;
+    if (!this.cheat) this.bestTimeMs = recordBestTime(this.runTimeMs);
   }
 
   /**
@@ -644,8 +724,9 @@ export class GameEngine {
    *
    * Only checked under the cheat. In a normal game the ending is earned by
    * solving the last word, and `checkStageCleared` fires it there -- but a
-   * cheated run never solves anything, so without this the walk to her would
-   * arrive at a sprite that does not react.
+   * cheated walk can reach her without ever crossing that word (or any other),
+   * so without this the walk to her would arrive at a sprite that does not
+   * react.
    */
   private checkArrival() {
     if (this.finished) return;
@@ -653,7 +734,7 @@ export class GameEngine {
     const row = Math.floor((this.player.worldY + TILE_SIZE / 2) / TILE_SIZE);
     if (col !== PRINCESS_TILE[0] || row !== PRINCESS_TILE[1]) return;
     this.finished = true;
-    this.stageCleared = LEVELS[LEVELS.length - 1].id;
+    this.openStageClearedBanner(LEVELS[LEVELS.length - 1].id);
     this.finishRun();
     this.dirty = true;
   }
@@ -662,6 +743,7 @@ export class GameEngine {
   acknowledgeStage() {
     if (this.stageCleared === null) return;
     this.stageCleared = null;
+    this.stageClearedTimeMs = null;
     this.dirty = true;
   }
 
@@ -766,15 +848,19 @@ export class GameEngine {
     this.streak = 0;
     this.bestStreak = 0;
     this.stageCleared = null;
+    this.stageClearedTimeMs = null;
     this.finished = false;
     this.notice = null;
     this.cheat = false;
     this.cheatPrompt = false;
     this.simTimeMs = 0;
+    this.elapsedMs = 0;
     this.quiz.reset();
     this.speedBonusPending = false;
     this.runBadgeTier = null;
     this.bestBadgeTier = storedBadgeTier();
+    this.runTimeMs = null;
+    this.bestTimeMs = storedBestTimeMs();
     this.setPaused(false);
     this.input.clear();
     this.dirty = true;
@@ -822,8 +908,8 @@ export class GameEngine {
 
   /**
    * One fixed-timestep tick: advance the sim clock, resolve any question
-   * timeout or lockout expiry against it, then move the player if nothing is
-   * suspending the simulation.
+   * timeout or lockout expiry against it, advance the run clock, then move
+   * the player if nothing is suspending the simulation.
    *
    * Suspension is recomputed every tick rather than once per `frame()` call,
    * so a timeout that fires mid-frame (entering lockout) or a lockout that
@@ -834,6 +920,17 @@ export class GameEngine {
     this.simTimeMs += TICK_MS;
     this.checkQuestionTimeout();
     this.checkLockoutExpiry();
+
+    // The run clock behind `runTimeMs`/`getElapsedMs()` and the best-time
+    // record. Keeps running through an open question and a timeout lockout --
+    // both are part of how long the run actually took -- but stops for
+    // anything that suspends the simulation for a reason unrelated to solving
+    // speed: an explicit pause, typing the cheat password, or a StageCleared
+    // banner waiting on a click. Also stops once `finished`, so nothing after
+    // that point (lingering on the final banner, say) can inflate it.
+    if (!this.finished && !this.paused && !this.cheatPrompt && this.stageCleared === null) {
+      this.elapsedMs += TICK_MS;
+    }
 
     const suspended =
       this.paused ||
@@ -905,13 +1002,24 @@ export class GameEngine {
   private readonly onTouch = (obj: GameObject): boolean => {
     // The cheat consumes everything it walks into. Gates still uncover their
     // letter on the way past, so the map fills in behind the player rather than
-    // going blank -- but nothing is marked *solved*, because it was not.
+    // going blank, and a word whose last letter falls this way counts as
+    // solved and pays out score too -- the HUD's Solved/Score/Uncovered
+    // numbers all move together instead of Uncovered being the only one that
+    // reacts to a cheated walk. This is separate from `runBadgeTier`, which
+    // `finishRun()` still refuses to compute for a cheated run.
     if (this.cheat) {
       if (obj.kind !== "door") {
         const completed = this.tracker.reveal(obj.col, obj.row);
         if (completed.length > 0) {
           this.lastFound = completed[completed.length - 1].text;
           this.revealSeq++;
+          for (const word of completed) {
+            const index = puzzleIndexOf(word);
+            if (index !== null && !this.puzzles.isSolved(index)) {
+              this.puzzles.forceSolve(index);
+              this.score += 100;
+            }
+          }
         }
       }
       this.dirty = true;
@@ -1195,6 +1303,7 @@ export class GameEngine {
         };
       }),
       stageCleared: this.stageCleared,
+      stageClearedTimeMs: this.stageClearedTimeMs,
       notice: this.notice,
       noticeSeq: this.noticeSeq,
       score: this.score,
@@ -1224,6 +1333,8 @@ export class GameEngine {
       inventoryItemsUsed: this.quiz.inventoryItemsUsed,
       runBadgeTier: this.runBadgeTier,
       bestBadgeTier: this.bestBadgeTier,
+      runTimeMs: this.runTimeMs,
+      bestTimeMs: this.bestTimeMs,
       cheat: this.cheat,
       cheatPrompt: this.cheatPrompt,
       revealSeq: this.revealSeq,
@@ -1252,6 +1363,7 @@ export const emptySnapshot = (): GameSnapshot => ({
     complete: false,
   })),
   stageCleared: null,
+  stageClearedTimeMs: null,
   notice: null,
   noticeSeq: 0,
   score: 0,
@@ -1269,6 +1381,8 @@ export const emptySnapshot = (): GameSnapshot => ({
   inventoryItemsUsed: 0,
   runBadgeTier: null,
   bestBadgeTier: storedBadgeTier(),
+  runTimeMs: null,
+  bestTimeMs: storedBestTimeMs(),
   cheat: false,
   cheatPrompt: false,
   revealSeq: 0,

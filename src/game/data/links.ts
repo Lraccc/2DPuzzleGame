@@ -12,24 +12,24 @@ export interface StageDoor {
 }
 
 export const DOORS: readonly StageDoor[] = [
-  { col: 22, row: 9, fromLevel: 1, toLevel: 2 },
-  { col: 30, row: 23, fromLevel: 2, toLevel: 3 },
+  { col: 9, row: 22, fromLevel: 1, toLevel: 2 },
+  { col: 23, row: 30, fromLevel: 2, toLevel: 3 },
 ];
 
 /** Every tile carved to join the regions, door tiles included. */
 export const LINK_CELLS: readonly (readonly [number, number])[] = [
-  [22,9],
-  [23,9],
-  [24,9],
-  [25,9],
-  [30,23],
-  [30,24],
-  [30,25],
-  [30,26],
-  [30,27],
-  [30,28],
-  [30,29],
+  [9,22],
+  [9,23],
+  [9,24],
+  [9,25],
+  [23,30],
+  [24,30],
+  [25,30],
+  [26,30],
+  [27,30],
+  [28,30],
+  [29,30],
   [30,30],
-  [30,31],
-  [30,32],
+  [31,30],
+  [32,30],
 ];

@@ -15,32 +15,32 @@ export const LEVELS: readonly Level[] = [
   {
     id: 1,
     name: "The Crystal Vault",
-    spawn: [3, 2],
-    bounds: { minCol: 0, maxCol: 24, minRow: 0, maxRow: 25 },
+    spawn: [2, 3],
+    bounds: { minCol: 0, maxCol: 25, minRow: 0, maxRow: 24 },
   },
   {
     id: 2,
     name: "The Ember Wastes",
-    spawn: [26, 9],
-    bounds: { minCol: 25, maxCol: 49, minRow: 0, maxRow: 25 },
+    spawn: [9, 26],
+    bounds: { minCol: 0, maxCol: 25, minRow: 25, maxRow: 49 },
   },
   {
     id: 3,
     name: "The Overgrowth",
-    spawn: [12, 30],
-    bounds: { minCol: 0, maxCol: 49, minRow: 26, maxRow: 49 },
+    spawn: [30, 12],
+    bounds: { minCol: 26, maxCol: 49, minRow: 0, maxRow: 49 },
   },
 ];
 
-/** Matches the region split used by scripts/extract-data.mjs. */
+/** Matches the region split used by scripts/extract-data.mjs (columns and rows transposed). */
 export function levelAt(col: number, row: number): 1 | 2 | 3 {
-  if (row >= 26) return 3;
-  return col >= 25 ? 2 : 1;
+  if (col >= 26) return 3;
+  return row >= 25 ? 2 : 1;
 }
 
 /**
  * Where the princess stands: the centre of the grove carved off the end of
- * ABTRACTION, the word that closes the deepest corridor of The Overgrowth.
+ * ATTRACTION, the word that closes the deepest corridor of The Overgrowth.
  *
  * The eight cells around her are walkable (carved as GROVE in the extract
  * script) so the warrior can walk off the last letter and stand with her. Her
@@ -48,7 +48,7 @@ export function levelAt(col: number, row: number): 1 | 2 | 3 {
  * is drawn by the renderer rather than being a GameObject -- so she leaves the
  * 303-object count that extract and verify assert untouched.
  */
-export const PRINCESS_TILE: readonly [number, number] = [38, 45];
+export const PRINCESS_TILE: readonly [number, number] = [45, 38];
 
 /**
  * Hand-placed scenery ringing the princess's grove.
@@ -59,17 +59,17 @@ export const PRINCESS_TILE: readonly [number, number] = [38, 45];
  * grass. Trees close the corners, roses line the approach.
  */
 export const PRINCESS_DECOR: readonly (readonly [number, number, string])[] = [
-  [36, 43, "tree"], [37, 43, "bloom"], [38, 43, "bloom"], [39, 43, "bloom"], [40, 43, "tree"],
-  [36, 44, "bloom"], [40, 44, "bush"],
-  [40, 45, "bloom"],
-  [36, 46, "bloom"], [40, 46, "bush"],
-  [36, 47, "tree"], [37, 47, "bloom"], [38, 47, "bloom"], [39, 47, "bloom"], [40, 47, "tree"],
+  [43, 36, "tree"], [43, 37, "bloom"], [43, 38, "bloom"], [43, 39, "bloom"], [43, 40, "tree"],
+  [44, 36, "bloom"], [44, 40, "bush"],
+  [45, 40, "bloom"],
+  [46, 36, "bloom"], [46, 40, "bush"],
+  [47, 36, "tree"], [47, 37, "bloom"], [47, 38, "bloom"], [47, 39, "bloom"], [47, 40, "tree"],
 ];
 
 /** Which way the passage out of a stage runs, for the "way has opened" notice. */
 export const EXIT_DIRECTION: Record<number, string> = {
-  1: "east",
-  2: "south",
+  1: "south",
+  2: "east",
 };
 
 export const levelById = (id: number) => LEVELS.find((l) => l.id === id) ?? LEVELS[0];

@@ -4,16 +4,10 @@
  * General knowledge, pitched at a high-school reader -- no specialist
  * vocabulary required. Note the *answers* are fixed by the map art: the letter
  * tiles physically spell these words, so a clue can be rewritten freely but the
- * word it points to cannot change without redrawing the crossword. A handful
- * (GAMEENGINE, ACCESSMODIFIER, SUBSTRING, CONST) are compounds or
- * abbreviations, and are clued as word puzzles rather than definitions.
+ * word it points to cannot change without redrawing the crossword.
  *
  * Keys are stable word ids (`TEXT@DIRcol,row`) rather than array indices, so
  * re-running `npm run extract` cannot silently shuffle clues onto other words.
- *
- * Two words are misspelled in the original map art (IDHERITANCE, ABTRACTION).
- * The tiles say what they say, so the clue describes the real term and `accept`
- * takes the correct spelling as well.
  */
 export interface Clue {
   clue: string;
@@ -23,92 +17,112 @@ export interface Clue {
 
 export const CLUES: Record<string, Clue> = {
   // ---- Region 1: The Crystal Vault -------------------------------------
-  "STRING@V3,3": { clue: "A thin cord of twisted fibre, used for tying up parcels." },
-  "PROXY@V9,4": { clue: "A person given authority to vote or act on someone else's behalf." },
-  "AGENDA@V12,7": { clue: "The list of items to be discussed at a meeting." },
-  "GATEWAY@H3,8": { clue: "An opening in a wall or fence fitted with a gate; a way in." },
-  "WIRELESS@V7,8": { clue: "Working without cables. Wi-Fi and Bluetooth are both this." },
-  "GAMEENGINE@H12,8": {
-    clue: "Two words: the software that video games are built with. The second word is also the part that powers a car.",
-    accept: ["GAME ENGINE"],
+  "STRING@H3,3": { clue: "A thin cord of twisted fibre, used for tying up parcels." },
+  "STORY@H4,9": { clue: "A tale that is told or written, whether true or made up." },
+  "AGENDA@H7,12": { clue: "The list of items to be discussed at a meeting." },
+  "GATEWAY@V8,3": { clue: "An opening in a wall or fence fitted with a gate; a way in." },
+  "WIRELESS@H8,7": { clue: "Working without cables. Wi-Fi and Bluetooth are both this." },
+  "GREENHOUSE@V8,12": {
+    clue: "A glass building used for growing plants out of season, warmed by sunlight.",
   },
-  "EXECUTE@V21,8": { clue: "To carry out a plan or an order." },
-  "NULLIFY@H12,10": { clue: "To make something legally void, so that it no longer counts." },
-  "LANGUAGE@H7,12": { clue: "English, Filipino and Spanish are each an example of this." },
-  "COMPILE@H15,14": {
-    clue: "To gather facts from many sources and put them together into one list or report.",
+  "EXPLORE@H8,21": { clue: "To travel through a place you don't know, to find out what's there." },
+  "NATURAL@V10,12": { clue: "Existing in nature; not artificial or man-made." },
+  "LANGUAGE@V12,7": { clue: "English, Filipino and Spanish are each an example of this." },
+  "CAPTURE@V14,15": {
+    clue: "To catch or take hold of something, such as an animal or a great photo.",
   },
-  "CANCEL@V15,14": { clue: "To call off an event that had been planned." },
-  "SUBSTRING@H4,15": {
-    clue: "A shorter run of letters taken from inside a longer one. Begins with a prefix meaning 'under' or 'part of'.",
+  "CANCEL@H14,15": { clue: "To call off an event that had been planned." },
+  "CONSUMING@V15,4": {
+    clue: "Using up something, such as fuel, time or food.",
   },
-  "INFER@V10,15": {
-    clue: "To work out a conclusion from evidence, rather than being told it directly.",
+  "IMAGE@H15,10": {
+    clue: "A picture, photo, or mental impression of something.",
   },
-  "PATCH@V12,19": { clue: "A small piece of cloth sewn over a hole to mend it." },
-  "SEAL@V17,19": {
+  "PATCH@H19,12": { clue: "A small piece of cloth sewn over a hole to mend it." },
+  "SEAL@H19,17": {
     clue: "An Arctic sea mammal; also, to close something so tightly that nothing gets in or out.",
   },
-  "CLASSLESS@H12,22": { clue: "Showing no style, taste or good manners." },
+  "CLASSLESS@V22,12": { clue: "Showing no style, taste or good manners." },
+  "APPRECIATE@V24,13": { clue: "To be grateful for something, or to recognize its true value." },
+  "GENEROUS@V24,2": { clue: "Willing to give more time, money or help than is expected." },
 
   // ---- Region 2: The Ember Wastes --------------------------------------
-  "RECURRENCE@H34,3": { clue: "When something happens again after it had stopped." },
-  "RANDOM@V34,3": { clue: "Chosen with no pattern or plan, like a number in a lottery draw." },
-  "CONST@V42,3": {
-    clue: "The five-letter abbreviation written in front of a value that must never change.",
+  "RECURRENCE@V3,34": { clue: "When something happens again after it had stopped." },
+  "RANDOM@H3,34": { clue: "Chosen with no pattern or plan, like a number in a lottery draw." },
+  "CANDY@H3,42": {
+    clue: "A sweet treat, often eaten as a snack or dessert. Called \"sweets\" in British English.",
+    accept: ["SWEETS"],
   },
-  "FUNCTION@H27,5": { clue: "The purpose a thing is designed to serve." },
-  "FLOAT@V27,5": { clue: "To rest on the surface of water without sinking." },
-  "ALARMING@H30,8": { clue: "Causing sudden worry or fear." },
-  "ASSIGN@V30,8": { clue: "To hand someone a task, or to give something a value." },
-  "INHERITANCE@H30,11": { clue: "Money or property received from a relative who has died." },
-  "MAIN@H27,13": { clue: "The largest or most important one — as in the ___ road." },
-  "MODULE@V27,13": {
-    clue: "A self-contained unit of a course of study, or a detachable part of a spacecraft.",
+  "FUNCTION@V5,27": { clue: "The purpose a thing is designed to serve." },
+  "FLOAT@H5,27": { clue: "To rest on the surface of water without sinking." },
+  "ALARMING@V8,30": { clue: "Causing sudden worry or fear." },
+  "ASSIGN@H8,30": { clue: "To hand someone a task, or to give something a value." },
+  "INHERITANCE@V11,30": { clue: "Money or property received from a relative who has died." },
+  "MAIN@V13,27": { clue: "The largest or most important one — as in the ___ road." },
+  "MASTER@H13,27": {
+    clue: "Someone with great skill at something; also, to become very good at a skill.",
   },
-  "SOLUTION@H33,14": {
+  "SOLUTION@V14,33": {
     clue: "The answer to a problem; in chemistry, a liquid with something dissolved in it.",
   },
-  "INTERFACE@H33,16": {
-    clue: "The point where two systems meet — like the screen and buttons you use on a phone.",
+  "ADVENTURE@V16,33": {
+    clue: "An exciting journey or experience, often with some risk involved.",
   },
-  "EXECUTE@H27,18": { clue: "To put a decision into action." },
-  "CYCLE@V30,18": { clue: "A series of events that repeats in the same order, like the water ___." },
+  "RESCUER@V18,27": { clue: "Someone who saves a person or animal from danger." },
+  "CYCLE@H18,30": { clue: "A series of events that repeats in the same order, like the water ___." },
+  "SIDE@H19,38": { clue: "One face or edge of something, or a position taken in a disagreement." },
+  "DESERT@V21,38": { clue: "A dry, sandy region that gets very little rain." },
+  "PEACE@V3,45": { clue: "A state of calm with no fighting or conflict." },
+  "ARTIST@H3,47": { clue: "Someone who creates paintings, drawings, music or other creative work." },
+  "ORANGE@H20,27": { clue: "A round citrus fruit; also, the colour you get by mixing red and yellow." },
+  "CHOCOLATE@V25,32": { clue: "A sweet treat made from cacao beans, often melted into bars or drinks." },
+  "OUCH@H22,33": { clue: "What you might shout when something suddenly hurts." },
+  "RAINBOW@V25,42": { clue: "The arc of colours that appears in the sky after rain." },
+  "PENGUIN@V12,42": { clue: "A flightless black-and-white bird that swims well and lives in cold places." },
+  "GEM@H12,45": { clue: "A precious stone, cut and polished for jewellery." },
+  "ICE@H12,47": { clue: "Water that has frozen solid." },
+  "TIGER@H16,47": { clue: "A large, orange-and-black striped big cat." },
+  "SUNSET@H1,25": { clue: "The moment the sun disappears below the horizon in the evening." },
+  "WINTER@H15,25": { clue: "The coldest season of the year, between autumn and spring." },
+  "FOREST@V1,27": { clue: "A large area thickly covered with trees." },
 
   // ---- Region 3: The Overgrowth ----------------------------------------
-  "ACCESSMODIFIER@V14,29": {
-    clue: "Two words. The first means 'a way to get in'; the second means 'something that changes or limits another thing'.",
-    accept: ["ACCESS MODIFIER"],
+  "UNDERSTANDABLE@H29,14": {
+    clue: "Able to be grasped or made sense of; a reasonable reaction to a tricky situation.",
   },
-  "ENCAPSULATION@H12,31": {
-    clue: "Enclosing something completely, the way a capsule surrounds medicine.",
+  "UNDERSTANDING@V31,12": {
+    clue: "Grasping the meaning of something; also, being kind and patient about someone else's feelings.",
   },
-  "STATIC@V17,31": {
+  "STATIC@H31,17": {
     clue: "Not moving or changing; also the crackling noise from a badly tuned radio.",
   },
-  "IDHERITANCE@V22,31": {
-    // The map art spells this with a D. The tiles cannot be changed, so both spellings pass.
-    clue: "What is passed down from parents to children, such as eye colour. (The tiles here are misspelled — either spelling is accepted.)",
-    accept: ["INHERITANCE"],
+  "IMAGINATIVE@H31,22": {
+    clue: "Full of creative ideas; good at picturing things that aren't real.",
   },
-  "CONSTRUCTOR@V31,32": { clue: "A person or company whose work is putting up buildings." },
-  "STATE@H14,34": {
+  "COMMUNICATE@H32,31": { clue: "To share information, ideas or feelings with another person." },
+  "STATE@V34,14": {
     clue: "The condition something is in; also a region of a country, such as Texas.",
   },
-  "CLASS@V25,39": { clue: "A group of students taught together." },
-  "OBJECT@H27,39": { clue: "A material thing that can be seen and touched." },
-  "OVERLOAD@V27,39": { clue: "To put too great a burden or demand on something." },
-  "INTERFACE@H19,41": { clue: "The boundary across which two things meet and communicate." },
-  "ABTRACTION@H27,45": {
-    // Also misspelled in the map art -- the S is missing.
-    clue: "Thinking in general ideas rather than in concrete examples. (The tiles here are misspelled — either spelling is accepted.)",
-    accept: ["ABSTRACTION"],
+  "CLASS@H39,25": { clue: "A group of students taught together." },
+  "OBJECT@V39,27": { clue: "A material thing that can be seen and touched." },
+  "OVERLOAD@H39,27": { clue: "To put too great a burden or demand on something." },
+  "CELEBRATE@V41,19": { clue: "To do something special to mark a happy event, like a birthday." },
+  "ATTRACTION@V45,27": {
+    clue: "Something that draws a crowd, like a popular ride at an amusement park.",
   },
+  "FRIENDSHIP@V31,1": { clue: "A close, caring bond between people who enjoy each other's company." },
+  "ISLAND@H31,3": { clue: "A piece of land completely surrounded by water." },
+  "DOLPHIN@H31,6": { clue: "A smart, playful sea mammal known for its clicks and whistles." },
+  "IGLOO@H31,9": { clue: "A dome-shaped shelter built out of blocks of packed snow." },
+  "COURAGEOUS@V39,34": { clue: "Brave; able to face danger or fear without backing down." },
+  "STAR@H36,37": { clue: "A glowing point of light seen in the night sky; also, a famous performer." },
+  "LAKE@H36,40": { clue: "A large body of water completely surrounded by land." },
+  "GRASS@H35,43": { clue: "The green, leafy plant that covers lawns and fields." },
 };
 
 /**
  * Answers are compared with punctuation, spacing and case removed, so
- * "game engine", "GameEngine" and "GAME ENGINE" all match GAMEENGINE.
+ * "candy", "Candy" and "CANDY!" all match CANDY.
  */
 export const normalizeAnswer = (value: string) =>
   value.toUpperCase().replace(/[^A-Z0-9]/g, "");

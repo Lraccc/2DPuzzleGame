@@ -1,5 +1,9 @@
+"use client";
+
 import { LEVELS } from "@/game/levels";
 import type { GameSnapshot, WordStatus } from "@/game/engine";
+import { formatDuration } from "@/lib/time";
+import { useElapsedMs } from "./useElapsedMs";
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -9,6 +13,15 @@ function Stat({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+
+/** The live "Time" stat -- see `useElapsedMs` for the polling contract. */
+function RunTimer({ getElapsedMs }: { getElapsedMs: () => number }) {
+  const ms = useElapsedMs(getElapsedMs);
+  return <Stat label="Time" value={formatDuration(ms)} />;
+}
+
+/** Stable fallback for `getElapsedMs`, same reasoning as `noRemainingMs` in QuestionModal.tsx. */
+const zeroElapsedMs = () => 0;
 
 /**
  * Three states, because solving and uncovering are separate steps: answering
@@ -70,7 +83,18 @@ export default function Hud({
   inventoryHints = 0,
   inventoryTimeBoosts = 0,
   inventorySkipTokens = 0,
-}: { snapshot: GameSnapshot } & HudInventoryProps) {
+  getElapsedMs = zeroElapsedMs,
+}: {
+  snapshot: GameSnapshot;
+  /**
+   * Read (not push) this run's elapsed play time in ms, polled locally by
+   * `RunTimer` -- see its doc comment. Optional, defaulting to a stable 0, for
+   * the same reason as the inventory props below: a caller that has not wired
+   * this up yet still compiles and renders inertly. `GameCanvas` sources the
+   * real value from `engine.getElapsedMs()`.
+   */
+  getElapsedMs?: () => number;
+} & HudInventoryProps) {
   const { words, level, levelName, wordsFound, wordsTotal, solvedCount } = snapshot;
   const { objectsRemaining, objectsTotal } = snapshot;
   const cleared = objectsTotal - objectsRemaining;
@@ -109,6 +133,13 @@ export default function Hud({
         </div>
       </div>
 
+      <div className="grid grid-cols-2 gap-2 mb-2">
+        <RunTimer getElapsedMs={getElapsedMs} />
+        <Stat
+          label="Best time"
+          value={snapshot.bestTimeMs != null ? formatDuration(snapshot.bestTimeMs) : "—"}
+        />
+      </div>
       <div className="grid grid-cols-2 gap-2 mb-2">
         <Stat label="Solved" value={`${solvedCount}/${wordsTotal}`} />
         <Stat label="Uncovered" value={`${wordsFound}/${wordsTotal}`} />

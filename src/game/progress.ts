@@ -1,13 +1,12 @@
 /**
- * Badge/trophy persistence: the single highest tier the player has ever
- * earned, kept in localStorage across browser sessions.
+ * Cross-session persistence for the two "best ever" records: the highest
+ * badge tier and the fastest finish, both kept in localStorage.
  *
  * Everything else the timed-quiz feature tracks (inventory, the open
- * question's timer, the current run's flawless flag) lives in engine
- * instance state and is intentionally lost on a hard reload, exactly like the
- * existing score/streak/hints-remaining state already is -- only the
- * best-ever badge tier is meant to outlive the tab. This module owns that one
- * value and nothing else.
+ * question's timer, the current run's flawless flag, the current run's
+ * elapsed clock) lives in engine instance state and is intentionally lost on
+ * a hard reload, exactly like the existing score/streak/hints-remaining state
+ * already is -- only these two best-ever values are meant to outlive the tab.
  *
  * Follows the exact pattern already used for audio mute in src/game/audio.ts:
  * a namespaced key, an SSR-safe `typeof window === "undefined"` guard, and a
@@ -50,6 +49,44 @@ export function recordBadgeTier(tier: BadgeTier): BadgeTier {
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(STORAGE_KEY, String(best));
+    } catch {
+      // Preference simply will not persist; not worth surfacing.
+    }
+  }
+  return best;
+}
+
+const TIME_STORAGE_KEY = "crossword-adventure:best-time-ms";
+
+/** Read the persisted fastest completion time in ms, or null if none is recorded yet. Safe to call during SSR. */
+export function storedBestTimeMs(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(TIME_STORAGE_KEY);
+    if (raw === null) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  } catch {
+    // Private-mode Safari throws on localStorage access. Silence is not worth
+    // taking the game down for.
+    return null;
+  }
+}
+
+/**
+ * Record a finish time just earned. Never raises what is already stored -- a
+ * slow run played after a fast one must not erase the fast one. Lower always
+ * wins, the opposite comparison from `recordBadgeTier`'s `Math.max`.
+ *
+ * @returns the resulting best-ever time (what is now persisted, or would be
+ * were storage available).
+ */
+export function recordBestTime(ms: number): number {
+  const previous = storedBestTimeMs();
+  const best = previous === null ? ms : Math.min(previous, ms);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(TIME_STORAGE_KEY, String(best));
     } catch {
       // Preference simply will not persist; not worth surfacing.
     }

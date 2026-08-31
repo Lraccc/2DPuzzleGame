@@ -345,7 +345,54 @@ const missing = [...CURATED].filter((t) => !words.some((w) => w.text === t));
 check("curated words not found in map", missing.length, 0);
 
 // --------------------------------------------------------------------------
-// 6. Emit.
+// 6. Transpose: swap columns and rows of the whole map.
+//
+// Everything above is computed in the Java's own coordinate space so the
+// EXPECT totals stay meaningful. This is the one deliberate deviation from
+// the Java layout: the world is square (50x50), and (col,row) -> (row,col) is
+// a graph automorphism of the grid, so it preserves every structural
+// invariant already checked above (connectivity, gate coverage, the 269/34
+// split, region membership) by construction -- it only relabels tiles, it
+// never changes which ones are adjacent. `level` fields are untouched: the
+// region boundary below is the transpose of `regionOf`, so membership comes
+// out identical to the pre-transpose value for every word and gate.
+//
+// levels.ts (spawns, bounds, levelAt, PRINCESS_TILE, PRINCESS_DECOR,
+// EXIT_DIRECTION) is hand-authored to match and must be updated in lockstep
+// if this transform ever changes -- see the "Drift guard" comment in
+// scripts/verify-gameplay.ts.
+// --------------------------------------------------------------------------
+const swap = ([c, r]) => [r, c];
+
+const transposedGrid = [];
+for (let i = 0; i < WORLD_COLS; i++) {
+  let line = "";
+  for (let j = 0; j < WORLD_ROWS; j++) line += grid[j][i];
+  transposedGrid.push(line);
+}
+
+const transposedGates = gates.map(swap);
+const transposedAccess = swap(access);
+
+const transposedWords = words
+  .map((w) => ({
+    ...w,
+    dir: w.dir === "H" ? "V" : "H",
+    col: w.row,
+    row: w.col,
+    cells: w.cells.map(swap),
+  }))
+  .sort((a, b) => a.row - b.row || a.col - b.col || a.dir.localeCompare(b.dir));
+
+const transposedLinks = LINKS.map((l) => ({
+  from: l.from,
+  to: l.to,
+  door: swap(l.door),
+  cells: l.cells.map(swap),
+}));
+
+// --------------------------------------------------------------------------
+// 7. Emit.
 // --------------------------------------------------------------------------
 if (problems.length) {
   console.error(`\n${problems.length} assertion(s) failed. Nothing written.`);
@@ -376,7 +423,7 @@ writeFileSync(
  * exactly ${WORLD_COLS} characters long -- parseTerrain() throws otherwise.
  */
 export const TERRAIN_ROWS: readonly string[] = [
-${grid.map((line) => `  ${JSON.stringify(line)},`).join("\n")}
+${transposedGrid.map((line) => `  ${JSON.stringify(line)},`).join("\n")}
 ];
 `,
 );
@@ -386,11 +433,11 @@ writeFileSync(
   `${banner}
 /** Tile coords of every gate hiding the crossword. */
 export const GATES: readonly (readonly [number, number])[] = [
-${gates.map(([c, r]) => `  [${c},${r}],`).join("\n")}
+${transposedGates.map(([c, r]) => `  [${c},${r}],`).join("\n")}
 ];
 
 /** The single "Access" pickup that unlocks gate clearing, on the S of STRING. */
-export const ACCESS: readonly [number, number] = [${access[0]}, ${access[1]}];
+export const ACCESS: readonly [number, number] = [${transposedAccess[0]}, ${transposedAccess[1]}];
 `,
 );
 
@@ -411,7 +458,7 @@ export interface HiddenWord {
 }
 
 export const WORDS: readonly HiddenWord[] = [
-${words
+${transposedWords
   .map(
     (w) =>
       `  { text: ${JSON.stringify(w.text)}, dir: "${w.dir}", col: ${w.col}, row: ${w.row}, curated: ${w.curated}, level: ${w.level}, cells: [${w.cells.map(([c, r]) => `[${c},${r}]`).join(",")}] },`,
@@ -436,12 +483,12 @@ export interface StageDoor {
 }
 
 export const DOORS: readonly StageDoor[] = [
-${LINKS.map((l) => `  { col: ${l.door[0]}, row: ${l.door[1]}, fromLevel: ${l.from}, toLevel: ${l.to} },`).join("\n")}
+${transposedLinks.map((l) => `  { col: ${l.door[0]}, row: ${l.door[1]}, fromLevel: ${l.from}, toLevel: ${l.to} },`).join("\n")}
 ];
 
 /** Every tile carved to join the regions, door tiles included. */
 export const LINK_CELLS: readonly (readonly [number, number])[] = [
-${LINKS.flatMap((l) => l.cells).map(([c, r]) => `  [${c},${r}],`).join("\n")}
+${transposedLinks.flatMap((l) => l.cells).map(([c, r]) => `  [${c},${r}],`).join("\n")}
 ];
 `,
 );

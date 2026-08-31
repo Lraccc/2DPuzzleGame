@@ -34,7 +34,7 @@ w();
 w(
   `${PUZZLES.length} answerable words across ${LEVELS.length} regions. ` +
     "Answers are checked with case, spacing and punctuation ignored, so " +
-    "`game engine` and `GAMEENGINE` both pass.",
+    "`green house` and `GREENHOUSE` both pass.",
 );
 w();
 
@@ -82,15 +82,9 @@ for (const level of LEVELS) {
 w("## Notes");
 w();
 w(
-  "- Two answers are **misspelled in the original map art** and the letter tiles " +
-    "cannot be changed, so both spellings are accepted: **IDHERITANCE** " +
-    "(INHERITANCE) and **ABTRACTION** (ABSTRACTION).",
-);
-w(
-  "- Four answers are compounds or abbreviations rather than everyday words — " +
-    "GAMEENGINE, ACCESSMODIFIER, SUBSTRING and CONST — and are clued as word " +
-    "puzzles. The answers are fixed by the map, so changing them means editing " +
-    "the crossword in `src/game/data/terrain.ts`, not just the clue.",
+  "- Answers are fixed by the map art — the letter tiles physically spell " +
+    "them — so changing one means editing the crossword in " +
+    "`src/game/data/terrain.ts`, not just the clue.",
 );
 
 const strays = WORDS.filter((word) => !word.curated);

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GameEngine, emptySnapshot, type GameSnapshot } from "@/game/engine";
 import type { Direction } from "@/game/constants";
+import { formatDuration } from "@/lib/time";
 import BadgeCase from "./BadgeCase";
 import CheatModal from "./CheatModal";
 import Hud from "./Hud";
@@ -11,6 +12,25 @@ import StageProgress from "./StageProgress";
 import QuestionModal, { type SpeedBonusReward } from "./QuestionModal";
 import TitleScreen from "./TitleScreen";
 import TouchControls from "./TouchControls";
+import { useElapsedMs } from "./useElapsedMs";
+
+/**
+ * Always-visible run clock, pinned over the game view itself rather than
+ * living only in the `Hud` sidebar -- on a phone the sidebar sits below the
+ * fold while playing, so the sidebar's own "Time" stat alone would leave the
+ * player with no clock in view during the run. `pointer-events-none` so it
+ * never intercepts a click meant for the canvas underneath; a modest z-index
+ * so any modal (QuestionModal, StageCleared, CheatModal) still lands on top
+ * of it instead of the two competing for the same corner.
+ */
+function TimerBadge({ getElapsedMs }: { getElapsedMs: () => number }) {
+  const ms = useElapsedMs(getElapsedMs);
+  return (
+    <div className="pointer-events-none absolute left-3 top-3 z-[5] rounded-md bg-background/80 px-2.5 py-1 text-sm font-semibold tabular-nums text-foreground shadow-lg">
+      ⏱ {formatDuration(ms)}
+    </div>
+  );
+}
 
 export default function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -129,6 +149,7 @@ export default function GameCanvas() {
     () => engineRef.current?.getLockoutRemainingMs() ?? null,
     [],
   );
+  const getElapsedMs = useCallback(() => engineRef.current?.getElapsedMs() ?? 0, []);
   const handleUseInventoryHint = useCallback(() => {
     engineRef.current?.useInventoryHint();
   }, []);
@@ -167,6 +188,8 @@ export default function GameCanvas() {
           <div ref={stageRef} className="game-stage grid place-items-center">
             <canvas ref={canvasRef} className="game-canvas" />
           </div>
+
+          {started && status === "ready" && <TimerBadge getElapsedMs={getElapsedMs} />}
 
           {status === "loading" && (
             <Overlay>
@@ -228,6 +251,8 @@ export default function GameCanvas() {
               onClaimGift={handleClaimGift}
               runBadgeTier={snapshot.runBadgeTier ?? undefined}
               bestBadgeTier={snapshot.bestBadgeTier}
+              timeMs={snapshot.stageClearedTimeMs}
+              bestTimeMs={snapshot.bestTimeMs}
             />
           )}
 
@@ -257,7 +282,11 @@ export default function GameCanvas() {
               always reachable and never collides with whichever of those
               also happens to be mounted. */}
           {badgeCaseOpen && (
-            <BadgeCase bestTier={snapshot.bestBadgeTier} onClose={handleCloseBadgeCase} />
+            <BadgeCase
+              bestTier={snapshot.bestBadgeTier}
+              bestTimeMs={snapshot.bestTimeMs}
+              onClose={handleCloseBadgeCase}
+            />
           )}
         </div>
 
@@ -332,6 +361,7 @@ export default function GameCanvas() {
         inventoryHints={snapshot.inventoryHints}
         inventoryTimeBoosts={snapshot.inventoryTimeBoosts}
         inventorySkipTokens={snapshot.inventorySkipTokens}
+        getElapsedMs={getElapsedMs}
       />
     </div>
   );
